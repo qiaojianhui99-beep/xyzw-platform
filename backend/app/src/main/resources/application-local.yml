@@ -1,0 +1,15 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/xyzw_helper
+    username: xyzw
+    password: xyzw_pass
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+# local profile 仅本地开发使用：生产必须开启 Secure Cookie
+xyzw:
+  security:
+    cookie-secure: false
+  auth:
+    bootstrap-admin-first-user: true

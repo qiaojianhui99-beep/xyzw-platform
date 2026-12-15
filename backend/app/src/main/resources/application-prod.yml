@@ -1,0 +1,14 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://${XYZW_PG_HOST:postgres}:5432/${XYZW_PG_DB:xyzw_helper}
+    username: ${XYZW_PG_USER:xyzw}
+    password: ${XYZW_PG_PASS:xyzw_pass}
+  flyway:
+    enabled: true
+
+xyzw:
+  api-docs:
+    # 生产环境关闭文档入口：Nginx 层同时屏蔽 /doc.html 与 /v3/api-docs
+    enabled: false
+  security:
+    cookie-secure: true

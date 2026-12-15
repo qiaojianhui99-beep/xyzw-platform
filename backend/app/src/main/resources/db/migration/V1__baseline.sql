@@ -1,0 +1,3 @@
+-- V1__baseline.sql
+-- 空基线：仅用于打通 Flyway 执行链路；业务表从 V2 开始（Phase 2）。
+-- 版本号对齐：Phase 2 业务表迁移顺延为 V2~V6。

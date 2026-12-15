@@ -1,0 +1,24 @@
+spring:
+  application:
+    name: xyzw-helper
+  # Jackson 3（Boot 4 默认）：java.time 序列化即为 ISO-8601 UTC，无需显式开关；
+  # 注意 Jackson 3 已移除 WRITE_DATES_AS_TIMESTAMPS 特性，不要再配置。
+
+server:
+  port: 8080
+
+xyzw:
+  security:
+    # JWT 密钥（>=32 字节）由环境变量注入；T4 起启用并启动校验
+    jwt-secret: ${XYZW_JWT_SECRET:}
+    access-token-ttl: 15m
+    cookie-secure: true
+  auth:
+    # 首个注册用户授予 ROLE_ADMIN：仅 local profile 开启（见 application-local.yml），生产默认关闭
+    bootstrap-admin-first-user: false
+    rate-limit:
+      login-user-max: 5
+      login-ip-max: 20
+      register-ip-max: 10
+      login-window-minutes: 15
+      register-window-minutes: 60
