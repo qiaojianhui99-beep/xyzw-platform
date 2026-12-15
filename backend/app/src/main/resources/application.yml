@@ -16,6 +16,9 @@ xyzw:
   auth:
     # 首个注册用户授予 ROLE_ADMIN：仅 local profile 开启（见 application-local.yml），生产默认关闭
     bootstrap-admin-first-user: false
+    session:
+      sliding-ttl: 7d
+      absolute-ttl: 30d
     rate-limit:
       login-user-max: 5
       login-ip-max: 20

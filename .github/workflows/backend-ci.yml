@@ -36,5 +36,5 @@ jobs:
           java-version: '21'
           cache: maven
           cache-dependency-path: '**/pom.xml'
-      - name: Verify backend and isolated PostgreSQL integration tests
+      - name: Verify backend and isolated PostgreSQL/Redis integration tests
         run: ./mvnw --batch-mode --no-transfer-progress verify

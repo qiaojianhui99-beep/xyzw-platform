@@ -3,6 +3,13 @@ spring:
     url: jdbc:postgresql://localhost:5432/xyzw_helper
     username: xyzw
     password: xyzw_pass
+  data:
+    redis:
+      host: ${XYZW_REDIS_HOST:localhost}
+      port: ${XYZW_REDIS_PORT:6379}
+      password: ${XYZW_REDIS_PASSWORD:}
+      connect-timeout: 3s
+      timeout: 3s
   flyway:
     enabled: true
     locations: classpath:db/migration

@@ -9,6 +9,6 @@
 
 技术栈：React 19 + Vite + TypeScript + Ant Design 6（`frontend/`）；Java 21 + Spring Boot 4.2 + MyBatis-Flex + PostgreSQL 17 + Redis 8（`backend/`）。
 
-当前进度：基础工程与认证 T0、T1（用户及角色持久层）已完成；注册、登录、JWT 和刷新会话接口仍在开发计划中。
+当前进度：基础工程与认证 T0～T2 已完成：用户/角色持久层、Redis 会话与原子轮换、双维度限流；注册、登录、JWT 和刷新会话 HTTP 接口仍待实现。
 
-后端验证：在 `backend/` 执行 `./mvnw verify`（Windows：`.\mvnw.cmd verify`），集成测试需要 Docker，自动创建独立 PostgreSQL 容器，不使用本地开发库。前端验证：在 `frontend/` 执行 `pnpm lint && pnpm typecheck && pnpm test && pnpm build`。
+后端验证：在 `backend/` 执行 `./mvnw verify`（Windows：`.\mvnw.cmd verify`），集成测试需要 Docker，自动创建独立 PostgreSQL 17 和 Redis 8.2 容器，不使用本地开发库。前端验证：在 `frontend/` 执行 `pnpm lint && pnpm typecheck && pnpm test && pnpm build`。
