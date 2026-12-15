@@ -22,3 +22,8 @@ xyzw:
       register-ip-max: 10
       login-window-minutes: 15
       register-window-minutes: 60
+
+mybatis-flex:
+  type-handlers-package: com.xyzw.helper.persistence
+  configuration:
+    map-underscore-to-camel-case: true
