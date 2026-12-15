@@ -253,6 +253,6 @@ git commit -m "chore: Phase 0+1 scaffold (boot4.2+flex+flyway+knife4j spike, rea
 | S5 后端骨架与探针 | | | | |
 | S6 Flyway V1 基线 | | | | |
 | S7 前端骨架与脚本 | | | | |
-| S8 CI 工作流 | | | | |
+| S8 CI 工作流 | 2026-12-15 | 已添加后端 JDK 21 + Maven verify（PostgreSQL Testcontainers）与前端 Node 24 + pnpm 10 检查 | GitHub 实际执行结果待推送后核对 | Wrapper 设置 LF 与可执行权限 |
 | S9 冒烟联调 | | | | |
-| S10 首提交 | | | | |
+| S10 首提交 | 2026-12-15 | 已按项目文档、后端基础、前端骨架分批提交并推送 origin/main | 仓库：qiaojianhui99-beep/xyzw-platform | 后续按功能阶段单独提交 |
