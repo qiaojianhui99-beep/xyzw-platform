@@ -1,0 +1,82 @@
+# 旧浏览器数据迁移（T9）
+
+工具位置：`scripts/migration/`（纯 Node 24 ESM，无第三方依赖）。
+
+## 输入快照（canonical）
+
+```json
+{
+  "version": 1,
+  "tokens": [
+    { "id": "旧 token id", "name": "显示名/账号名", "token": "游戏凭证明文", "platform": "wechat?" }
+  ],
+  "templates": [
+    { "id": "旧模板 id", "name": "模板名", "kind": "任务类型", "config": {} }
+  ],
+  "scheduledTasks": [
+    {
+      "id": "旧任务 id", "name": "任务名",
+      "cronExpr": "0 0 12 * * *",
+      "selectedTokens": ["旧 token id"],
+      "selectedTasks": ["任务类型"],
+      "enabled": false
+    }
+  ],
+  "userStorage": [
+    { "key": "theme", "value": "{\"mode\":\"dark\"}" }
+  ],
+  "logs": [ { "id": "旧日志 id", "summary": true } ]
+}
+```
+
+兼容原始导出：顶层也可提供 `localStorage`（JSON 字符串或对象）与 `indexedDB`（数组或 `{records: []}`），
+识别键名：`tokens`/`xyzw_tokens`/`tokenData`、`templates`/`taskTemplates`、
+`scheduledTasks`/`scheduled_tasks`/`xyzw_scheduled_tasks`、
+`userStorage`/`user_storage`/`xyzw_storage`、`logs`/`taskLogs`。
+
+## 字段映射与清洗
+
+| 旧数据 | 新 API / 目标 | 规则 |
+|---|---|---|
+| `TokenData.token` | `POST /game-tokens/import/confirm` 的 `credential` | 必填；长度 1~2048；仅内存与请求体，不上报 `server/wsUrl/remark/importMethod/sourceUrl/upgraded*` |
+| `TokenData.name` | `accountName` | trim 后必填，≤128；为空跳过 `missing_name` |
+| `TokenData.platform`（新增可选） | `platform` | trim，缺省 `legacy`，≤32；超长跳过 |
+| `TokenData.id` | 迁移对账 `oldId` | 用于映射 `selectedTokens` |
+| `template.name/kind/config` | `POST /task-templates` | name ≤128、kind ≤32，重复 `(name,kind)` 跳过并复用已有 id |
+| `scheduledTasks.cronExpr`（兼容 `cron_expression`） | `scheduled_tasks.cron` | 必填，trim；合法性由后端校验，失败计入 failed |
+| `scheduledTasks.selectedTokens[]` | `targetTokenIds[]` | 逐一映射到本次导入的新 token id；任一未映射则整条跳过 `unmapped_target` |
+| `scheduledTasks.selectedTasks[]` | 拆分计划任务 | 每个任务类型生成一条新计划；按 kind 复用已有模板或自动创建 `legacy:<kind>` |
+| `enabled: false` | `POST /scheduled-tasks/{id}/pause` | 创建后置为 PAUSED |
+| `userStorage.key` | `PUT /user-storage/{key}` | 格式 `[A-Za-z0-9_.:-]{1,128}`；含 `token/password/secret/credential` 子串直接跳过 `sensitive_key` |
+| `userStorage.value` | `value` | 字符串先尝试 `JSON.parse`，失败按 JSON 字符串迁移；以 `If-Match: 0` 创建，409 记 `already_exists` |
+| `logs` | 不迁移 | 目标 `task_logs` 必须挂在 Run 下；报告仅记录 old/skipped 数量与原因 `not_migrated_requires_run_context` |
+
+## 执行
+
+```powershell
+$env:XYZW_ACCESS_TOKEN = '<登录后的 Access Token>'
+node scripts/migration/bin/migrate.mjs --snapshot old-browser-export.json `
+  --base-url http://localhost:8080 --out migration-report.json
+# 非交互/已确认：追加 --yes
+# 预览确认后仅导入；默认抽样 3 条 reveal 对拍（--verify-samples N，上限 3）
+```
+
+流程：读取快照（不落盘副本）→ 归一化与校验 → 分批 `POST /game-tokens/import/preview` →
+交互确认或 `--yes` → 分批 `confirm`（仅非重复条目）→ 模板/计划/存储迁移 →
+reveal 抽样对拍（内存比较）→ 对账检查 → 报告密钥扫描 → 写报告。
+
+## 对账报告
+
+报告只包含：各类 old/imported/duplicate/skipped/failed 计数、模板 created/skipped/failed、
+旧计划迁移结果与新 id、storage 键与结果、抽样对拍计数、`oldId/newId/maskedHint/reason`。
+不包含凭据明文、access token、旧存储值或日志内容。
+
+写盘前会把快照中出现过的全部 token 凭据与 access token 作为敏感集合扫描报告文本，命中即抛错不写盘。
+对账不变量：`tokens.old == imported + duplicate + skipped + failed`，templates/scheduledTasks/userStorage 同理。
+
+## 红线与退出码
+
+- 不在任何 `console.*`、报告、临时文件中输出凭据；`Value` 不进入响应日志；错误只记录错误码。
+- 拒绝确认（`--yes` 未给且交互输入 N / 非 TTY）时只执行过 preview，不改库，退出码 3。
+- 失败计数 > 0 或抽样对拍不匹配/失败 → 退出码 1；成功 0；参数/环境缺失 2。
+- Node 无字符串内存清零能力：通过不落盘、不打印、进程退出释放满足红线；运行期间凭据仅存在于进程内存。

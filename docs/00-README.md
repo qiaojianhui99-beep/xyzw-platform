@@ -11,6 +11,7 @@
 | 02 | `02-SCAFFOLD-EXECUTION-PLAN.md` | **搭建执行手册（v1.1 修正落地版）**：Phase 0+1 的 S0~S10 逐步操作命令、兼容性判定表（ADR 落名 0001~0003）、MetaController 健康探针与全链路联调、G0/G1 门槛、执行记录表 | 动手搭建时照此执行，每步回填记录 | Phase 0 ✅（G0 达成）；Phase 1 执行记录见手册，G1 部分项待补 |
 | 03 | `03-AUTH-DESIGN.md` | **认证接口设计（v1.1）**：Phase 2 双 Token 鉴权——users 表建模（Flyway V2）、Redis 会话模型、7 个 auth 接口契约、错误码分级、前端单飞刷新设计、T0~T9 任务拆解 | 实现登录/注册/刷新/登出/改密时照此执行 | T0~T9 全部完成（执行记录已回填，ADR 0004 就位）；遗留项见执行记录 |
 | 04 | `04-BACKEND-ENGINEERING-CONVENTIONS.md` | 后端工程约定与参考项目取舍：分层、异常、DTO/VO、Security、测试验证约定 | 后端业务编码与评审前阅读 | 持续维护 |
+| 05 | `05-PHASE3-BUSINESS-PLAN.md` | **核心业务计划（v1.1）**：Phase 3——Token 保险箱（AES-256-GCM）、审计日志、任务模板/计划/Run 状态机、user_storage 云同步、旧数据迁移工具，T0~T10 任务拆解与 G3 门禁 | 开发 Phase 3 业务模块时照此执行 | T0~T10 已完成，G3 通过（验收记录 `docs/api/G3-VERIFICATION.md`；Redis 原生服务停用待管理员） |
 
 ## 阅读顺序
 
