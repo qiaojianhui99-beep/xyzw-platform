@@ -29,7 +29,7 @@ import org.springframework.security.web.util.matcher.RequestMatcher;
  */
 @Configuration
 @EnableWebSecurity
-@EnableConfigurationProperties(XyzwSecurityProperties.class)
+@EnableConfigurationProperties({XyzwSecurityProperties.class, XyzwTokenCryptoProperties.class})
 public class SecurityConfig {
 
     @Bean
@@ -47,7 +47,7 @@ public class SecurityConfig {
                                 "/api/v1/auth/refresh", "/api/v1/auth/logout").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/auth/csrf", "/api/v1/meta/health",
                                 "/actuator/health").permitAll()
-                        .requestMatchers(HttpMethod.DELETE, "/api/v1/admin/users/*/sessions")
+                        .requestMatchers("/api/v1/admin/**")
                         .hasRole("ADMIN")
                         .anyRequest().authenticated())
                 .exceptionHandling(ex -> ex

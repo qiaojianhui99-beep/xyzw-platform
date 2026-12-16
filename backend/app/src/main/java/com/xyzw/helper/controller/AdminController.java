@@ -1,10 +1,12 @@
 package com.xyzw.helper.controller;
 
 import com.xyzw.helper.common.ApiResponse;
+import com.xyzw.helper.security.AuthPrincipal;
 import com.xyzw.helper.service.AuthService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -25,8 +27,9 @@ public class AdminController {
 
     @DeleteMapping("/users/{userId}/sessions")
     @Operation(summary = "踢人：目标用户全端下线")
-    public ApiResponse<Void> kick(@PathVariable UUID userId) {
-        authService.kickUser(userId);
+    public ApiResponse<Void> kick(@PathVariable UUID userId,
+                                  @AuthenticationPrincipal AuthPrincipal principal) {
+        authService.kickUser(principal.userId(), userId);
         authService.kickUserCleanup(userId);
         return ApiResponse.ok();
     }

@@ -1,0 +1,290 @@
+package com.xyzw.helper.web;
+
+import com.xyzw.helper.mapper.UserMapper;
+import com.xyzw.helper.model.entity.UserEntity;
+import com.xyzw.helper.security.JwtTokenProvider;
+import com.xyzw.helper.security.RefreshToken;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.util.List;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/** T6 任务域集成测试：V6 迁移、模板 CRUD、计划任务 CRUD/启停、cron 校验、跨用户目标绑定。 */
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+@Testcontainers
+class TaskDomainIntegrationTest {
+
+    private static final String AUTH = "Authorization";
+
+    @Container
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine");
+
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.datasource.username", POSTGRES::getUsername);
+        registry.add("spring.datasource.password", POSTGRES::getPassword);
+    }
+
+    @Autowired MockMvc mvc;
+    @Autowired UserMapper users;
+    @Autowired JwtTokenProvider jwtTokenProvider;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired Flyway flyway;
+
+    private final JsonMapper mapper = JsonMapper.builder().build();
+
+    @BeforeEach
+    void clean() {
+        jdbc.execute("TRUNCATE users CASCADE");
+    }
+
+    @Test
+    void migrationCreatesTaskDomainTablesAndConstraints() throws Exception {
+        assertEquals(0, flyway.migrate().migrationsExecuted);
+        assertEquals(6, jdbc.queryForObject(
+                "SELECT count(*) FROM flyway_schema_history WHERE success AND version IN ('1','2','3','4','5','6')",
+                Integer.class));
+        for (String table : List.of("task_templates", "scheduled_tasks", "scheduled_task_targets",
+                "scheduled_task_runs", "task_run_steps", "task_logs")) {
+            assertEquals(1, jdbc.queryForObject(
+                    "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name=?",
+                    Integer.class, table), table);
+        }
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT count(*) FROM pg_indexes WHERE schemaname='public' AND indexname='idx_runs_claim'",
+                Integer.class));
+        // CHECK 约束拒绝非法状态
+        UserEntity alice = createUser("alice");
+        UUID templateId = createTemplate(alice, "t", "k", "{}");
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> jdbc.update("""
+                INSERT INTO scheduled_tasks (id, user_id, template_id, cron, status)
+                VALUES (?, ?, ?, '0 0 12 * * *', 'BROKEN')
+                """, UUID.randomUUID(), alice.getId(), templateId));
+    }
+
+    @Test
+    void templateCrudAndDeleteRestrictedWhileReferenced() throws Exception {
+        UserEntity alice = createUser("alice");
+        UUID tokenId = insertToken(alice);
+
+        MvcResult created = mvc.perform(post("/api/v1/task-templates").header(AUTH, bearer(alice))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"日常","kind":"sign_in","config":{"days":1}}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.name").value("日常"))
+                .andExpect(jsonPath("$.data.config.days").value(1))
+                .andReturn();
+        UUID templateId = UUID.fromString(mapper.readTree(created.getResponse().getContentAsString())
+                .get("data").get("id").asString());
+
+        mvc.perform(get("/api/v1/task-templates").header(AUTH, bearer(alice)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1));
+        mvc.perform(put("/api/v1/task-templates/" + templateId).header(AUTH, bearer(alice))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"日常2","kind":"sign_in","config":{"days":2}}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.name").value("日常2"))
+                .andExpect(jsonPath("$.data.config.days").value(2));
+
+        UUID taskId = createScheduled(alice, templateId, "0 0 12 * * *", List.of(tokenId));
+
+        mvc.perform(delete("/api/v1/task-templates/" + templateId).header(AUTH, bearer(alice)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("TASK_TEMPLATE_IN_USE"));
+
+        mvc.perform(delete("/api/v1/scheduled-tasks/" + taskId).header(AUTH, bearer(alice)))
+                .andExpect(status().isOk());
+        mvc.perform(delete("/api/v1/task-templates/" + templateId).header(AUTH, bearer(alice)))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/v1/task-templates").header(AUTH, bearer(alice)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+    }
+
+    @Test
+    void invalidCronAndTargetOwnershipRejected() throws Exception {
+        UserEntity alice = createUser("alice");
+        UserEntity bob = createUser("bob");
+        UUID aliceToken = insertToken(alice);
+        UUID bobToken = insertToken(bob);
+        UUID aliceTemplate = createTemplate(alice, "alice-tpl", "k", "{}");
+        UUID bobTemplate = createTemplate(bob, "bob-tpl", "k", "{}");
+
+        mvc.perform(post("/api/v1/scheduled-tasks").header(AUTH, bearer(alice))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(taskBody(aliceTemplate, "not a cron", List.of(aliceToken))))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+        mvc.perform(post("/api/v1/scheduled-tasks").header(AUTH, bearer(bob))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(taskBody(bobTemplate, "0 0 12 * * *", List.of(aliceToken))))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN_OWNER"));
+
+        mvc.perform(post("/api/v1/scheduled-tasks").header(AUTH, bearer(bob))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(taskBody(aliceTemplate, "0 0 12 * * *", List.of(bobToken))))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("TASK_TEMPLATE_NOT_FOUND"));
+
+        mvc.perform(post("/api/v1/scheduled-tasks").header(AUTH, bearer(bob))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(taskBody(bobTemplate, "0 0 12 * * *", List.of(UUID.randomUUID()))))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("TOKEN_NOT_FOUND"));
+    }
+
+    @Test
+    void scheduledTaskLifecycleIdorAndTargetReplace() throws Exception {
+        UserEntity alice = createUser("alice");
+        UserEntity bob = createUser("bob");
+        UUID token1 = insertToken(alice);
+        UUID token2 = insertToken(alice);
+        UUID templateId = createTemplate(alice, "tpl", "k", "{}");
+
+        UUID taskId = createScheduled(alice, templateId, "0 0 12 * * *", List.of(token1, token2));
+        mvc.perform(get("/api/v1/scheduled-tasks").header(AUTH, bearer(alice)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].status").value("ENABLED"))
+                .andExpect(jsonPath("$.data[0].targetTokenIds.length()").value(2));
+        mvc.perform(get("/api/v1/scheduled-tasks").header(AUTH, bearer(bob)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+
+        String taskPath = "/api/v1/scheduled-tasks/" + taskId;
+        mvc.perform(put(taskPath).header(AUTH, bearer(bob)).contentType(MediaType.APPLICATION_JSON)
+                        .content(taskBody(templateId, "0 0 12 * * *", List.of(token1))))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("SCHEDULED_TASK_NOT_FOUND"));
+        mvc.perform(delete(taskPath).header(AUTH, bearer(bob)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("SCHEDULED_TASK_NOT_FOUND"));
+        mvc.perform(post(taskPath + "/pause").header(AUTH, bearer(bob)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("SCHEDULED_TASK_NOT_FOUND"));
+        mvc.perform(post(taskPath + "/resume").header(AUTH, bearer(bob)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("SCHEDULED_TASK_NOT_FOUND"));
+
+        mvc.perform(post(taskPath + "/pause").header(AUTH, bearer(alice)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("PAUSED"));
+        mvc.perform(post(taskPath + "/pause").header(AUTH, bearer(alice)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("TASK_STATE_TRANSITION_INVALID"));
+        mvc.perform(post(taskPath + "/resume").header(AUTH, bearer(alice)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("ENABLED"));
+        mvc.perform(post(taskPath + "/resume").header(AUTH, bearer(alice)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("TASK_STATE_TRANSITION_INVALID"));
+
+        mvc.perform(put(taskPath).header(AUTH, bearer(alice)).contentType(MediaType.APPLICATION_JSON)
+                        .content(taskBody(templateId, "0 30 8 * * *", List.of(token2))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.cron").value("0 30 8 * * *"))
+                .andExpect(jsonPath("$.data.targetTokenIds.length()").value(1))
+                .andExpect(jsonPath("$.data.targetTokenIds[0]").value(token2.toString()));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT count(*) FROM scheduled_task_targets WHERE task_id = ?", Integer.class, taskId));
+
+        mvc.perform(delete(taskPath).header(AUTH, bearer(alice)))
+                .andExpect(status().isOk());
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM scheduled_task_targets", Integer.class));
+        mvc.perform(get("/api/v1/scheduled-tasks").header(AUTH, bearer(alice)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+    }
+
+    private UserEntity createUser(String username) {
+        UserEntity user = new UserEntity();
+        user.setId(UUID.randomUUID());
+        user.setUsername(username);
+        user.setPasswordHash("test-only-password-hash");
+        user.setDisplayName(username);
+        user.setAuthVersion(0L);
+        user.setStatus("ACTIVE");
+        users.insertSelective(user);
+        return user;
+    }
+
+    private String bearer(UserEntity user) {
+        return "Bearer " + jwtTokenProvider.issue(user.getId(), RefreshToken.generate().sid(),
+                0L, List.of("ROLE_USER"));
+    }
+
+    private UUID insertToken(UserEntity user) {
+        UUID tokenId = UUID.randomUUID();
+        String fingerprint = (UUID.randomUUID().toString() + UUID.randomUUID().toString()).replace("-", "");
+        jdbc.update("""
+                INSERT INTO game_tokens (id, user_id, platform, account_name, credential,
+                                         credential_fingerprint, masked_hint, status)
+                VALUES (?, ?, 'wechat', 'acct', decode('0102', 'hex'), ?, 'abc****xyz', 'ACTIVE')
+                """, tokenId, user.getId(), fingerprint);
+        return tokenId;
+    }
+
+    private UUID createTemplate(UserEntity user, String name, String kind, String configJson) throws Exception {
+        MvcResult result = mvc.perform(post("/api/v1/task-templates").header(AUTH, bearer(user))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"%s","kind":"%s","config":%s}
+                                """.formatted(name, kind, configJson)))
+                .andExpect(status().isOk())
+                .andReturn();
+        return UUID.fromString(mapper.readTree(result.getResponse().getContentAsString())
+                .get("data").get("id").asString());
+    }
+
+    private static String taskBody(UUID templateId, String cron, List<UUID> tokenIds) {
+        String targets = tokenIds.stream().map(id -> "\"" + id + "\"")
+                .collect(java.util.stream.Collectors.joining(","));
+        return """
+                {"templateId":"%s","cron":"%s","targetTokenIds":[%s]}
+                """.formatted(templateId, cron, targets);
+    }
+
+    private UUID createScheduled(UserEntity user, UUID templateId, String cron, List<UUID> tokenIds)
+            throws Exception {
+        MvcResult result = mvc.perform(post("/api/v1/scheduled-tasks").header(AUTH, bearer(user))
+                        .contentType(MediaType.APPLICATION_JSON).content(taskBody(templateId, cron, tokenIds)))
+                .andExpect(status().isOk())
+                .andReturn();
+        return UUID.fromString(mapper.readTree(result.getResponse().getContentAsString())
+                .get("data").get("id").asString());
+    }
+}

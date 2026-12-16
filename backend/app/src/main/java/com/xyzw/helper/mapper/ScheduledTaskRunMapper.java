@@ -1,0 +1,70 @@
+package com.xyzw.helper.mapper;
+
+import com.mybatisflex.core.BaseMapper;
+import com.xyzw.helper.model.entity.ScheduledTaskRunEntity;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.UUID;
+
+@Mapper
+public interface ScheduledTaskRunMapper extends BaseMapper<ScheduledTaskRunEntity> {
+    @Insert("""
+            INSERT INTO scheduled_task_runs (id, task_id, scheduled_for, status)
+            VALUES (#{id}, #{taskId}, #{scheduledFor}, 'PENDING')
+            """)
+    int insertRun(@Param("id") UUID id, @Param("taskId") UUID taskId,
+                  @Param("scheduledFor") OffsetDateTime scheduledFor);
+
+    /** 归属过滤（run → task → user）的详情查询。 */
+    @Select("""
+            SELECT r.* FROM scheduled_task_runs r
+            JOIN scheduled_tasks t ON t.id = r.task_id
+            WHERE r.id = #{id} AND t.user_id = #{userId}
+            """)
+    ScheduledTaskRunEntity findOwnedById(@Param("id") UUID id, @Param("userId") UUID userId);
+
+    @Select("SELECT * FROM scheduled_task_runs WHERE task_id = #{taskId} "
+            + "ORDER BY scheduled_for DESC, id LIMIT #{size} OFFSET #{offset}")
+    List<ScheduledTaskRunEntity> findByTaskId(@Param("taskId") UUID taskId,
+                                              @Param("size") int size, @Param("offset") long offset);
+
+    @Select("SELECT count(*) FROM scheduled_task_runs WHERE task_id = #{taskId}")
+    long countByTaskId(@Param("taskId") UUID taskId);
+
+    /** 取消：仅 PENDING / RUNNING 可在归属校验通过后原子转为 CANCELED。 */
+    @Update("""
+            UPDATE scheduled_task_runs SET status = 'CANCELED', finished_at = now()
+            WHERE id = #{id} AND status IN ('PENDING', 'RUNNING')
+              AND EXISTS (SELECT 1 FROM scheduled_tasks t WHERE t.id = scheduled_task_runs.task_id
+                          AND t.user_id = #{userId})
+            """)
+    int cancelOwned(@Param("id") UUID id, @Param("userId") UUID userId);
+
+    /** PENDING → RUNNING（乐观条件更新，供 Phase 5 Worker 领取使用）。 */
+    @Update("""
+            UPDATE scheduled_task_runs
+            SET status = 'RUNNING', worker_id = #{workerId}, lease_owner = #{workerId},
+                lease_until = #{leaseUntil}, started_at = now()
+            WHERE id = #{id} AND status = 'PENDING'
+            """)
+    int start(@Param("id") UUID id, @Param("workerId") String workerId,
+              @Param("leaseUntil") OffsetDateTime leaseUntil);
+
+    /** RUNNING → SUCCEEDED / FAILED。 */
+    @Update("""
+            UPDATE scheduled_task_runs SET status = #{targetStatus}, finished_at = now()
+            WHERE id = #{id} AND status = 'RUNNING'
+            """)
+    int finish(@Param("id") UUID id, @Param("targetStatus") String targetStatus);
+
+    /** RUNNING → TIMEOUT（租约过期由回收器调用）。 */
+    @Update("UPDATE scheduled_task_runs SET status = 'TIMEOUT', finished_at = now() "
+            + "WHERE id = #{id} AND status = 'RUNNING'")
+    int timeout(@Param("id") UUID id);
+}

@@ -20,6 +20,7 @@ import com.xyzw.helper.security.JwtTokenProvider;
 import com.xyzw.helper.security.RedisAuthRateLimiter;
 import com.xyzw.helper.security.RedisRefreshSessionStore;
 import com.xyzw.helper.security.RefreshToken;
+import com.xyzw.helper.support.AuditRecorder;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
@@ -32,6 +33,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.util.WebUtils;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -59,12 +61,14 @@ public class AuthService {
     private final XyzwSecurityProperties securityProperties;
     private final PasswordEncoder passwordEncoder;
     private final boolean bootstrapAdminFirstUser;
+    private final AuditRecorder auditRecorder;
 
     public AuthService(UserMapper userMapper, UserRoleMapper userRoleMapper, RoleMapper roleMapper,
                        UserRepository userRepository, RedisRefreshSessionStore sessionStore,
                        RedisAuthRateLimiter rateLimiter, JwtTokenProvider jwtTokenProvider,
                        XyzwSecurityProperties securityProperties, PasswordEncoder passwordEncoder,
-                       @Value("${xyzw.auth.bootstrap-admin-first-user:false}") boolean bootstrapAdminFirstUser) {
+                       @Value("${xyzw.auth.bootstrap-admin-first-user:false}") boolean bootstrapAdminFirstUser,
+                       AuditRecorder auditRecorder) {
         this.userMapper = userMapper;
         this.userRoleMapper = userRoleMapper;
         this.roleMapper = roleMapper;
@@ -75,6 +79,7 @@ public class AuthService {
         this.securityProperties = securityProperties;
         this.passwordEncoder = passwordEncoder;
         this.bootstrapAdminFirstUser = bootstrapAdminFirstUser;
+        this.auditRecorder = auditRecorder;
     }
 
     /** 注册（§3.1）：限流 → 用户名唯一 → BCrypt 入库 → 首用户授 ROLE_ADMIN（开关 + advisory lock）。 */
@@ -116,6 +121,9 @@ public class AuthService {
         String username = request.normalizedUsername();
         var decision = rateLimiter.checkLogin(username, ip);
         if (!decision.allowed()) {
+            String target = username.length() > 64 ? username.substring(0, 64) : username;
+            auditRecorder.record(null, "LOGIN_FAILURE_LOCKED", "account", target,
+                    Map.of("retryAfterSeconds", decision.retryAfterSeconds()));
             throw new BusinessException(ErrorCode.LOGIN_LOCKED,
                     ErrorCode.LOGIN_LOCKED.getMessage(), decision.retryAfterSeconds());
         }
@@ -211,16 +219,20 @@ public class AuthService {
         setRefreshCookie(httpResponse, next, ttlMillis);
         List<String> roles = userRoleMapper.findRoleNames(user.getId());
         String accessToken = jwtTokenProvider.issue(user.getId(), next.sid(), newAuthVersion, roles);
+        auditRecorder.record(principal.userId(), "PASSWORD_CHANGE", "user",
+                principal.userId().toString(), Map.of());
         return new AuthPayload(accessToken, jwtTokenProvider.accessTokenTtlSeconds(), toView(user, roles));
     }
 
     /** 管理员踢人（§3.6）：目标 av+1 + 全部会话撤销；允许踢自己，不重签。 */
     @Transactional
-    public void kickUser(UUID targetUserId) {
+    public void kickUser(UUID actorUserId, UUID targetUserId) {
         UserEntity target = userMapper.findById(targetUserId);
         ThrowUtils.throwIf(target == null, ErrorCode.USER_NOT_FOUND);
         ThrowUtils.throwIf(userMapper.bumpAuthVersion(targetUserId) != 1,
                 ErrorCode.INTERNAL_ERROR, "踢人未生效");
+        auditRecorder.record(actorUserId, "KICK_USER", "user", targetUserId.toString(),
+                Map.of("targetUserId", targetUserId.toString()));
     }
 
     /** 踢人的会话清理在 DB 提交后执行（先 av 生效再撤会话）。 */

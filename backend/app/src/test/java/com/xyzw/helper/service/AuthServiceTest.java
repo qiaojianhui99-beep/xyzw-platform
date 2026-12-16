@@ -13,6 +13,7 @@ import com.xyzw.helper.security.JwtTokenProvider;
 import com.xyzw.helper.security.RedisAuthRateLimiter;
 import com.xyzw.helper.security.RedisRefreshSessionStore;
 import com.xyzw.helper.security.RefreshToken;
+import com.xyzw.helper.support.AuditRecorder;
 import jakarta.servlet.http.HttpServletResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,6 +41,7 @@ class AuthServiceTest {
     private final RedisAuthRateLimiter rateLimiter = mock(RedisAuthRateLimiter.class);
     private final JwtTokenProvider jwtTokenProvider = mock(JwtTokenProvider.class);
     private final PasswordEncoder passwordEncoder = mock(PasswordEncoder.class);
+    private final AuditRecorder auditRecorder = mock(AuditRecorder.class);
     private final HttpServletResponse response = mock(HttpServletResponse.class);
     private final XyzwSecurityProperties properties = new XyzwSecurityProperties(
             "test-only-jwt-secret-0123456789abcdef", Duration.ofMinutes(15), false, false);
@@ -50,7 +52,7 @@ class AuthServiceTest {
     @BeforeEach
     void setUp() {
         authService = new AuthService(userMapper, userRoleMapper, roleMapper, userRepository,
-                sessionStore, rateLimiter, jwtTokenProvider, properties, passwordEncoder, false);
+                sessionStore, rateLimiter, jwtTokenProvider, properties, passwordEncoder, false, auditRecorder);
         principal = new AuthPrincipal(userId, RefreshToken.generate().sid(), List.of("ROLE_USER"));
         user = new UserEntity();
         user.setId(userId);

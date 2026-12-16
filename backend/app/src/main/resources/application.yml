@@ -27,6 +27,9 @@ xyzw:
       register-ip-max: 10
       login-window-minutes: 15
       register-window-minutes: 60
+  token:
+    # Token 保险箱主密钥：Base64 32 字节，生产必须经环境变量注入
+    master-key: ${XYZW_TOKEN_MASTER_KEY:}
 
 mybatis-flex:
   type-handlers-package: com.xyzw.helper.persistence

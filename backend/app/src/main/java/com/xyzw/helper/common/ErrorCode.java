@@ -18,6 +18,7 @@ public enum ErrorCode {
     AUTH_FORBIDDEN(HttpStatusHolder.FORBIDDEN, "权限不足"),
     AUTH_CSRF_INVALID(HttpStatusHolder.FORBIDDEN, "CSRF 校验失败"),
     ACCOUNT_DISABLED(HttpStatusHolder.FORBIDDEN, "账号已禁用"),
+    FORBIDDEN_OWNER(HttpStatusHolder.FORBIDDEN, "无权访问该资源"),
 
     // 423 / 429
     LOGIN_LOCKED(HttpStatusHolder.LOCKED, "登录尝试过于频繁"),
@@ -37,6 +38,24 @@ public enum ErrorCode {
     NOT_FOUND(HttpStatusHolder.NOT_FOUND, "资源不存在"),
     USER_NOT_FOUND(HttpStatusHolder.NOT_FOUND, "用户不存在"),
     USERNAME_TAKEN(HttpStatusHolder.CONFLICT, "用户名已被占用"),
+    TOKEN_NOT_FOUND(HttpStatusHolder.NOT_FOUND, "Token 不存在"),
+    TOKEN_DUPLICATE(HttpStatusHolder.CONFLICT, "Token 已存在，请勿重复导入"),
+    TOKEN_REVEAL_RATE_LIMITED(HttpStatusHolder.TOO_MANY_REQUESTS, "明文查看过于频繁"),
+    TOKEN_GROUP_NOT_FOUND(HttpStatusHolder.NOT_FOUND, "Token 分组不存在"),
+    TOKEN_GROUP_NAME_TAKEN(HttpStatusHolder.CONFLICT, "分组名称已存在"),
+    GAME_ROLE_NOT_FOUND(HttpStatusHolder.NOT_FOUND, "游戏角色不存在"),
+    GAME_ROLE_DUPLICATE(HttpStatusHolder.CONFLICT, "该 Token 下角色标识已存在"),
+    TASK_TEMPLATE_NOT_FOUND(HttpStatusHolder.NOT_FOUND, "任务模板不存在"),
+    TASK_TEMPLATE_IN_USE(HttpStatusHolder.CONFLICT, "任务模板仍被计划任务引用"),
+    SCHEDULED_TASK_NOT_FOUND(HttpStatusHolder.NOT_FOUND, "计划任务不存在"),
+    TASK_STATE_TRANSITION_INVALID(HttpStatusHolder.CONFLICT, "计划任务状态流转不合法"),
+    TASK_RUN_NOT_FOUND(HttpStatusHolder.NOT_FOUND, "任务运行不存在"),
+    TASK_RUN_DUPLICATE(HttpStatusHolder.CONFLICT, "该计划时间已生成运行记录"),
+    RUN_STATE_TRANSITION_INVALID(HttpStatusHolder.CONFLICT, "任务运行状态流转不合法"),
+    SSE_NOT_IMPLEMENTED(HttpStatusHolder.NOT_IMPLEMENTED, "实时日志推送尚未实装"),
+    STORAGE_NOT_FOUND(HttpStatusHolder.NOT_FOUND, "存储键不存在"),
+    STORAGE_VERSION_CONFLICT(HttpStatusHolder.CONFLICT, "存储版本冲突，请基于最新版重试"),
+    STORAGE_SENSITIVE_KEY(HttpStatusHolder.UNPROCESSABLE_ENTITY, "该键属于敏感键，禁止云同步"),
 
     // 422 / 500
     VALIDATION_FAILED(HttpStatusHolder.UNPROCESSABLE_ENTITY, "参数校验失败"),
@@ -70,6 +89,7 @@ public enum ErrorCode {
         static final int TOO_MANY_REQUESTS = 429;
         static final int UNPROCESSABLE_ENTITY = 422;
         static final int INTERNAL_SERVER_ERROR = 500;
+        static final int NOT_IMPLEMENTED = 501;
 
         private HttpStatusHolder() {
         }

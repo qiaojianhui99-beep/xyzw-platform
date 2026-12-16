@@ -23,3 +23,6 @@ xyzw:
     jwt-secret: ${XYZW_JWT_SECRET:dev-only-local-secret-0123456789abcdef}
   auth:
     bootstrap-admin-first-user: true
+  token:
+    # 本地开发默认主密钥（仅 local profile）：生产必须经 XYZW_TOKEN_MASTER_KEY 注入
+    master-key: ${XYZW_TOKEN_MASTER_KEY:ZGV2LW9ubHktdG9rZW4tbWFzdGVyLWtleS0wMTIzNDU=}

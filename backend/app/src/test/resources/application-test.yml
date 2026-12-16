@@ -2,3 +2,6 @@ xyzw:
   security:
     # 测试仅使用独立 Testcontainers 数据源，不连接开发库；该密钥只用于测试上下文。
     jwt-secret: test-only-jwt-secret-0123456789abcdef
+  token:
+    # 测试上下文专用主密钥（Base64 32 字节），与生产/本地开发密钥无关。
+    master-key: ${XYZW_TOKEN_MASTER_KEY:dGVzdC1vbmx5LXRva2VuLW1hc3Rlci1rZXktMDEyMzQ=}

@@ -27,7 +27,7 @@ class AdminSeedMigrationTest {
         var dataSource = new DriverManagerDataSource(
                 POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
         var flyway = Flyway.configure().dataSource(dataSource).load();
-        assertEquals(3, flyway.migrate().migrationsExecuted);
+        assertEquals(7, flyway.migrate().migrationsExecuted);
 
         var jdbc = new JdbcTemplate(dataSource);
         var encoder = new BCryptPasswordEncoder(10);
@@ -35,8 +35,8 @@ class AdminSeedMigrationTest {
         String passwordHash = jdbc.queryForObject(
                 "SELECT password_hash FROM users WHERE username = 'admin'", String.class);
         assertNotNull(userId);
-        assertNotEquals("123123123", passwordHash);
-        assertTrue(encoder.matches("123123123", passwordHash));
+        assertNotEquals("Admin123456", passwordHash);
+        assertTrue(encoder.matches("Admin123456", passwordHash));
         assertFalse(encoder.matches("incorrect-password", passwordHash));
         assertEquals("ACTIVE", jdbc.queryForObject(
                 "SELECT status FROM users WHERE id = ?", String.class, userId));
