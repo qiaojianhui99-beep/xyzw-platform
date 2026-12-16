@@ -245,10 +245,10 @@ git commit -m "chore: Phase 0+1 scaffold (boot4.2+flex+flyway+knife4j spike, rea
 
 | 步骤 | 完成时间 | 实际版本/结果 | 异常与处置 | 备注 |
 |---|---|---|---|---|
-| S0 环境自检 | | | | |
-| S1 仓库骨架与文档归位 | | | | |
-| S2 后端 Spike | | | | |
-| S3 前端 Spike | | | | |
+| S0 环境自检 | 2026-12-15 11:12 | JDK 25.0.4.1（偏差：无 21，编译目标仍锁 21）；Node 切至 24.11.1；pnpm 10.33.0；Docker Compose 5.5.1；Git 2.55 | 无 | JDK 25 运行/编译 release 21，S2 验证无问题 |
+| S1 仓库骨架与文档归位 | 2026-12-15 11:15 | 目录树与 4.1 一致；git init（main 分支）；两份文档已归位；.gitignore/README 就位；Wrapper 由 Initializr 生成（本机无旧仓库） | 容器名 xyzw-postgres 被旧容器占用 | 改名 xyzw-v2-postgres/xyzw-v2-redis 避让，旧容器未动 |
+| S2 后端 Spike | 2026-12-15 11:32 | ✅ 全部按目标栈锁定：Boot 4.2.0 + Flex 1.11.8 + Flyway（V1 已执行）+ Knife4j Next 5.9.5；/actuator/health UP；/doc.html HTTP 200；/v3/api-docs OpenAPI 3.1.0 | 首次误从父 POM 跑 run（无主类）→ 改用 `-pl app` | 无需降级，无 ADR；PG 容器 17.12 正常 |
+| S3 前端 Spike | 2026-12-15 11:36 | ✅ 实际版本：Vite 8.4.3 / TS 7.0.2 / antd 6.7.4 / react-router 8.5.4 / zustand 5.1.0 / axios 1.22.0 / tailwind 4.3.5 / vitest 5.1.2（与文档目标全吻合）；`pnpm build`（tsc -b）通过；dev server 5173 HTTP 200，antd Button 模块编译正常 | 本机 node 为 WorkBuddy 内置 22.x，前端命令统一前置 nvm 的 v24.11.1 PATH | 插件链无断裂，无 ADR |
 | S4 compose.dev | | | | |
 | S5 后端骨架与探针 | | | | |
 | S6 Flyway V1 基线 | | | | |
@@ -256,3 +256,10 @@ git commit -m "chore: Phase 0+1 scaffold (boot4.2+flex+flyway+knife4j spike, rea
 | S8 CI 工作流 | 2026-12-15 | 已添加后端 JDK 21 + Maven verify（PostgreSQL Testcontainers）与前端 Node 24 + pnpm 10 检查 | GitHub 实际执行结果待推送后核对 | Wrapper 设置 LF 与可执行权限 |
 | S9 冒烟联调 | | | | |
 | S10 首提交 | 2026-12-15 | 已按项目文档、后端基础、前端骨架分批提交并推送 origin/main | 仓库：qiaojianhui99-beep/xyzw-platform | 后续按功能阶段单独提交 |
+
+### G0 门槛检查（Phase 0 完成标准）—— 已达成 ✅（2026-12-15）
+
+- [x] 后端依赖组合（或降级组合）启动通过，实际版本组合已记录（Boot 4.2.0 + Flex 1.11.8 + Flyway + Knife4j Next 5.9.5，无需降级）
+- [x] 前端插件链启动通过，实际版本组合已记录
+- [x] 所有降级均已写入 `docs/adr/`（本阶段零降级，无 ADR 产生）
+- [x] `compose.dev.yaml` 可一键拉起 PostgreSQL（Redis 在 Phase 1 正式加入）
