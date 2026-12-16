@@ -13,6 +13,8 @@ xyzw:
     jwt-secret: ${XYZW_JWT_SECRET:}
     access-token-ttl: 15m
     cookie-secure: true
+    # 仅在后端只经可信反向代理暴露时开启；否则客户端可伪造 X-Forwarded-For 绕过 IP 限流
+    trust-forwarded-for: ${XYZW_TRUST_FORWARDED_FOR:false}
   auth:
     # 首个注册用户授予 ROLE_ADMIN：仅 local profile 开启（见 application-local.yml），生产默认关闭
     bootstrap-admin-first-user: false

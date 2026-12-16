@@ -41,6 +41,14 @@ public final class RefreshToken {
         return new RefreshToken(sid, randomPart());
     }
 
+    /** 为已认证的当前会话生成新 secret；sid 必须来自已验证的 Access Token。 */
+    public static RefreshToken renewSecret(String sid) {
+        if (sid == null || !validPart(sid)) {
+            throw new IllegalArgumentException("Invalid session identifier");
+        }
+        return new RefreshToken(sid, randomPart());
+    }
+
     public String sid() {
         return sid;
     }

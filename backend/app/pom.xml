@@ -77,6 +77,13 @@
       <artifactId>spring-boot-starter-security</artifactId>
     </dependency>
 
+    <!-- T4：Nimbus JOSE + JWT（HS256 签发与验签，算法白名单）；Boot 4 BOM 不再托管版本 -->
+    <dependency>
+      <groupId>com.nimbusds</groupId>
+      <artifactId>nimbus-jose-jwt</artifactId>
+      <version>10.5</version>
+    </dependency>
+
     <!-- DTO 的 @Valid / Jakarta Validation 约束需要运行时校验器。 -->
     <dependency>
       <groupId>org.springframework.boot</groupId>

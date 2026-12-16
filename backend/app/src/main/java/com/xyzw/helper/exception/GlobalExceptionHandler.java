@@ -34,8 +34,11 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ApiResponse<Void>> onBusiness(BusinessException e) {
-        return ResponseEntity.status(e.getErrorCode().getHttpStatus())
-                .body(ApiResponse.fail(e.getErrorCode(), e.getMessage()));
+        ResponseEntity.BodyBuilder builder = ResponseEntity.status(e.getErrorCode().getHttpStatus());
+        if (e.getRetryAfterSeconds() >= 0) {
+            builder.header(HttpHeaders.RETRY_AFTER, Long.toString(e.getRetryAfterSeconds()));
+        }
+        return builder.body(ApiResponse.fail(e.getErrorCode(), e.getMessage()));
     }
 
     @ExceptionHandler({NoResourceFoundException.class, NoHandlerFoundException.class})

@@ -8,13 +8,14 @@ import com.xyzw.helper.mapper.UserRoleMapper;
 import com.xyzw.helper.model.entity.UserEntity;
 import com.xyzw.helper.model.entity.UserRoleEntity;
 import org.flywaydb.core.Flyway;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
@@ -32,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 独立 PostgreSQL 17 容器验证 Flyway、Flex 映射和数据库约束，不连接 local 开发库。 */
 @SpringBootTest
+@ActiveProfiles("test")
 @Testcontainers
 class UserPersistenceTest {
     @Container
@@ -51,7 +53,7 @@ class UserPersistenceTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired Flyway flyway;
 
-    @AfterEach
+    @BeforeEach
     void cleanUsers() {
         jdbc.execute("TRUNCATE users CASCADE");
     }

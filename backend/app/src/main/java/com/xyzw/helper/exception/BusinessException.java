@@ -6,18 +6,32 @@ import com.xyzw.helper.common.ErrorCode;
 public class BusinessException extends RuntimeException {
 
     private final ErrorCode errorCode;
+    /** ≥0 时由 GlobalExceptionHandler 输出 Retry-After 响应头（限流/锁定场景）。 */
+    private final long retryAfterSeconds;
 
     public BusinessException(ErrorCode errorCode) {
         super(errorCode.getMessage());
         this.errorCode = errorCode;
+        this.retryAfterSeconds = -1;
     }
 
     public BusinessException(ErrorCode errorCode, String message) {
         super(message);
         this.errorCode = errorCode;
+        this.retryAfterSeconds = -1;
+    }
+
+    public BusinessException(ErrorCode errorCode, String message, long retryAfterSeconds) {
+        super(message);
+        this.errorCode = errorCode;
+        this.retryAfterSeconds = retryAfterSeconds;
     }
 
     public ErrorCode getErrorCode() {
         return errorCode;
+    }
+
+    public long getRetryAfterSeconds() {
+        return retryAfterSeconds;
     }
 }

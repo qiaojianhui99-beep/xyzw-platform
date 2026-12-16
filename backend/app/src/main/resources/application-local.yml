@@ -18,5 +18,7 @@ spring:
 xyzw:
   security:
     cookie-secure: false
+    # 本地开发默认密钥（≥32 字节）；生产必须经环境变量 XYZW_JWT_SECRET 注入
+    jwt-secret: ${XYZW_JWT_SECRET:dev-only-local-secret-0123456789abcdef}
   auth:
     bootstrap-admin-first-user: true

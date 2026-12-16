@@ -1,0 +1,4 @@
+xyzw:
+  security:
+    # 测试仅使用独立 Testcontainers 数据源，不连接开发库；该密钥只用于测试上下文。
+    jwt-secret: test-only-jwt-secret-0123456789abcdef
