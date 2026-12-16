@@ -1,22 +1,10 @@
 import { http, refreshClient, unwrap } from '../utils/request'
 import type { CurrentUser } from '../stores/authStore'
+import type { components } from '../types/api.gen'
 
-export interface RegisterPayload {
-  username: string
-  password: string
-  displayName?: string
-}
-
-export interface RegisterResult {
-  userId: string
-  username: string
-  roles: string[]
-}
-
-export interface LoginPayload {
-  username: string
-  password: string
-}
+export type RegisterPayload = components['schemas']['RegisterRequest']
+export type RegisterResult = components['schemas']['RegisterResult']
+export type LoginPayload = components['schemas']['LoginRequest']
 
 export interface LoginResult {
   accessToken: string
