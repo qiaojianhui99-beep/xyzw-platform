@@ -1,14 +1,23 @@
+import { useEffect, useRef } from 'react'
 import { Navigate, Outlet, useLocation } from 'react-router'
 import { Spin } from 'antd'
 import { useAuthStore } from '../stores/authStore'
+import { ensureSession } from '../utils/request'
 
 /**
- * 路由守卫（T0 简版）：T7 加入 ensureSession() bootstrap——
- * initializing 时触发 refresh 恢复会话，完成后由 authStatus 决定放行或跳登录。
+ * 路由守卫：initializing 时经 ensureSession 恢复会话，完成后由 authStatus
+ * 决定放行或跳登录；刷新请求与 401 拦截器共享单飞逻辑。
  */
 export function ProtectedRoute() {
   const authStatus = useAuthStore((s) => s.authStatus)
   const location = useLocation()
+  const bootstrapped = useRef(false)
+
+  useEffect(() => {
+    if (authStatus !== 'initializing' || bootstrapped.current) return
+    bootstrapped.current = true
+    void ensureSession()
+  }, [authStatus])
 
   if (authStatus === 'authenticated') {
     return <Outlet />
@@ -18,7 +27,7 @@ export function ProtectedRoute() {
   }
   return (
     <div style={{ display: 'grid', placeItems: 'center', minHeight: '100vh' }}>
-      <Spin tip="会话检测中…" />
+      <Spin description="会话检测中…" />
     </div>
   )
 }

@@ -1,25 +1,35 @@
 import { Card, Form, Input, Button, Tabs, App } from 'antd'
 import { useNavigate } from 'react-router'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { authApi, type LoginPayload, type RegisterPayload } from '../../api/auth'
-import { apiErrorCode } from '../../utils/request'
+import { apiErrorCode, broadcastAuth, ensureSession } from '../../utils/request'
 import { useAuthStore } from '../../stores/authStore'
 
 /**
- * 登录/注册页（T0 壳）：T3/T7 接通后端契约与 setAuth/跳转。
+ * 登录/注册页：接通后端契约与 setAuth/跳转；已登录或已恢复会话时回到控制台。
  */
 export function LoginPage() {
   const { message } = App.useApp()
   const navigate = useNavigate()
   const setAuth = useAuthStore((s) => s.setAuth)
+  const authStatus = useAuthStore((s) => s.authStatus)
   const [tab, setTab] = useState<'login' | 'register'>('login')
   const [loading, setLoading] = useState(false)
+
+  useEffect(() => {
+    if (authStatus === 'initializing') {
+      void ensureSession()
+    } else if (authStatus === 'authenticated') {
+      navigate('/', { replace: true })
+    }
+  }, [authStatus, navigate])
 
   const onLogin = async (values: LoginPayload) => {
     setLoading(true)
     try {
       const result = await authApi.login(values)
       setAuth(result)
+      broadcastAuth('token', result)
       navigate('/', { replace: true })
     } catch (e) {
       message.error(`登录失败：${apiErrorCode(e) ?? '未知错误'}`)
