@@ -21,7 +21,8 @@ services:
     image: redis:8.2-alpine
     container_name: xyzw-v2-redis
     ports:
-      - "6379:6379"
+      # 映射到 16379：本机 6379 被原生 Windows Redis 服务占用，避免双实例混淆（T8 排障记录）
+      - "16379:6379"
     volumes:
       - ./docker/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
       - redisdata:/data

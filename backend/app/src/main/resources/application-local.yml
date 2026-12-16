@@ -6,7 +6,8 @@ spring:
   data:
     redis:
       host: ${XYZW_REDIS_HOST:localhost}
-      port: ${XYZW_REDIS_PORT:6379}
+      # 默认 16379：compose.dev.yaml 将 Docker Redis 映射到 16379（本机 6379 被原生 Redis 服务占用）
+      port: ${XYZW_REDIS_PORT:16379}
       password: ${XYZW_REDIS_PASSWORD:}
       connect-timeout: 3s
       timeout: 3s
