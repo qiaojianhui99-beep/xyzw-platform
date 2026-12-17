@@ -188,6 +188,7 @@ interface UserStorageEntry {
 | D4 | 历史浏览器数据迁移 | 登录后由前端一次性上传，服务端脱敏返回映射，用户确认后删除本地副本 | 需确认旧版并存期间的回滚窗口 |
 | D5 | 多实例部署 | API 可水平扩展；Worker 用数据库队列 + 租约支持多实例 | 并发配额与单游戏服连接限制需运营确认 |
 | D6 | iframe 网络层 | 短期不代理；保留直接连接 | 评估中转成本后以 Spike 结果决定 |
+| D7 | 游戏 Token 获取方式 | **仅允许微信扫码登录获取**（舍弃手动粘贴、URL、手机号验证码、BIN 文件导入）；`platform` 统一为 `wechat` | 代理仅保留微信扫码与 Hortor 登录所需前缀（`/api/weixin`、`/api/hortor`，舍弃 `/api/hortor-ucenter`）；`scripts/migration/` 仅用于一次性历史存量迁移 |
 
 ## 2. 技术栈选型
 
@@ -424,7 +425,7 @@ sequenceDiagram
 
 ### 3.6 核心业务重构要点
 
-- **Token 保险箱**：入库采用 AES-256-GCM 加密（AAD 绑定 userId + tokenId + 字段名），TokenCipher 为唯一加解密入口；普通列表与日志仅返回脱敏摘要；`POST /game-tokens/{id}/reveal` 单独审计与限流（[P2] 增加 15 分钟近期重认证）。
+- **Token 保险箱**：**游戏 Token 仅通过微信扫码登录获取**（舍弃原版手动/URL/手机号/BIN 导入入口），扫码获取角色凭据后统一以 `platform=wechat` 入库；入库采用 AES-256-GCM 加密（AAD 绑定 userId + tokenId + 字段名），TokenCipher 为唯一加解密入口；普通列表与日志仅返回脱敏摘要；`POST /game-tokens/{id}/reveal` 单独审计与限流（[P2] 增加 15 分钟近期重认证）。
 - **定时任务与 Worker**：调度器按 `UNIQUE(task_id, scheduled_for)` 幂等生成 Run；Worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 领取并维护 lease_owner/lease_until 租约；副作用步骤执行前检查状态或检查点，未知结果标记 unknown 不盲目重发。
 - **SSE 实时日志**：`GET /api/v1/task-runs/{id}/events` 先订阅 Redis Pub/Sub，再从 PostgreSQL 补齐 Last-Event-ID 之后的增量并去重；不可用时前端降级为 2 秒轮询。
 - **云同步**：user_storage 按 (user_id, key) 隔离，使用服务端 version 乐观锁解决冲突，服务端拦截敏感键，禁止同步游戏 Token。
