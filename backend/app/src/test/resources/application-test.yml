@@ -1,3 +1,7 @@
+spring:
+  flyway:
+    locations: classpath:db/migration,classpath:db/seed-local
+
 xyzw:
   security:
     # 测试仅使用独立 Testcontainers 数据源，不连接开发库；该密钥只用于测试上下文。

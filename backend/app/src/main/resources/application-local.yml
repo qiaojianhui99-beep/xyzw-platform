@@ -13,7 +13,7 @@ spring:
       timeout: 3s
   flyway:
     enabled: true
-    locations: classpath:db/migration
+    locations: classpath:db/migration,classpath:db/seed-local
 
 # local profile 仅本地开发使用：生产必须开启 Secure Cookie
 xyzw:

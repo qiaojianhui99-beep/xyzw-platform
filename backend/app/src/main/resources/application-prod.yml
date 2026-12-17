@@ -12,6 +12,8 @@ spring:
       timeout: 3s
   flyway:
     enabled: true
+    # 生产禁止加载 db/seed-local；首个管理员须由运维手工初始化
+    locations: classpath:db/migration
 
 xyzw:
   api-docs:

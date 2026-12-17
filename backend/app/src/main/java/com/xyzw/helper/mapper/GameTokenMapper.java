@@ -42,7 +42,7 @@ public interface GameTokenMapper extends BaseMapper<GameTokenEntity> {
     List<GameTokenEntity> findSummariesByUser(@Param("userId") UUID userId);
 
     @Select("SELECT count(*) FROM game_tokens WHERE user_id = #{userId} "
-            + "AND credential_fingerprint = #{fingerprint}")
+            + "AND credential_fingerprint = #{fingerprint} AND status <> 'REVOKED'")
     int countByUserAndFingerprint(@Param("userId") UUID userId, @Param("fingerprint") String fingerprint);
 
     @Update("""

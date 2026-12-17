@@ -1,6 +1,9 @@
 spring:
   application:
     name: xyzw-helper
+  flyway:
+    # 默认仅加载业务结构迁移（不含本地/测试默认管理员种子）；local/test 另行追加 classpath:db/seed-local
+    locations: classpath:db/migration
   # Jackson 3（Boot 4 默认）：java.time 序列化即为 ISO-8601 UTC，无需显式开关；
   # 注意 Jackson 3 已移除 WRITE_DATES_AS_TIMESTAMPS 特性，不要再配置。
 
