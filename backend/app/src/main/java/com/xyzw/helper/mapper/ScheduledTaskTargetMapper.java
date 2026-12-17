@@ -21,11 +21,15 @@ public interface ScheduledTaskTargetMapper extends BaseMapper<ScheduledTaskTarge
     @Delete("DELETE FROM scheduled_task_targets WHERE task_id = #{taskId} AND user_id = #{userId}")
     int deleteAllForTask(@Param("taskId") UUID taskId, @Param("userId") UUID userId);
 
-    @Select("SELECT token_id FROM scheduled_task_targets WHERE task_id = #{taskId} AND user_id = #{userId} "
-            + "ORDER BY token_id")
+    @Select("SELECT t.token_id FROM scheduled_task_targets t "
+            + "JOIN game_tokens gt ON gt.id = t.token_id "
+            + "WHERE t.task_id = #{taskId} AND t.user_id = #{userId} AND gt.status <> 'REVOKED' "
+            + "ORDER BY t.token_id")
     List<UUID> findTokenIdsByTask(@Param("taskId") UUID taskId, @Param("userId") UUID userId);
 
-    @Select("SELECT task_id, token_id, user_id FROM scheduled_task_targets WHERE user_id = #{userId} "
-            + "ORDER BY task_id, token_id")
+    @Select("SELECT t.task_id, t.token_id, t.user_id FROM scheduled_task_targets t "
+            + "JOIN game_tokens gt ON gt.id = t.token_id "
+            + "WHERE t.user_id = #{userId} AND gt.status <> 'REVOKED' "
+            + "ORDER BY t.task_id, t.token_id")
     List<ScheduledTaskTargetEntity> findByUser(@Param("userId") UUID userId);
 }

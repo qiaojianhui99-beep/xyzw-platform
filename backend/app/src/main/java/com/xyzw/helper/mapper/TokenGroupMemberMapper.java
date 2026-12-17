@@ -30,11 +30,15 @@ public interface TokenGroupMemberMapper extends BaseMapper<TokenGroupMemberEntit
     int deleteMember(@Param("groupId") UUID groupId, @Param("tokenId") UUID tokenId,
                      @Param("userId") UUID userId);
 
-    @Select("SELECT token_id FROM token_group_members WHERE group_id = #{groupId} AND user_id = #{userId} "
-            + "ORDER BY token_id")
+    @Select("SELECT m.token_id FROM token_group_members m "
+            + "JOIN game_tokens gt ON gt.id = m.token_id "
+            + "WHERE m.group_id = #{groupId} AND m.user_id = #{userId} AND gt.status <> 'REVOKED' "
+            + "ORDER BY m.token_id")
     List<UUID> findTokenIds(@Param("groupId") UUID groupId, @Param("userId") UUID userId);
 
-    @Select("SELECT group_id, token_id, user_id FROM token_group_members WHERE user_id = #{userId} "
-            + "ORDER BY group_id, token_id")
+    @Select("SELECT m.group_id, m.token_id, m.user_id FROM token_group_members m "
+            + "JOIN game_tokens gt ON gt.id = m.token_id "
+            + "WHERE m.user_id = #{userId} AND gt.status <> 'REVOKED' "
+            + "ORDER BY m.group_id, m.token_id")
     List<TokenGroupMemberEntity> findByUser(@Param("userId") UUID userId);
 }
