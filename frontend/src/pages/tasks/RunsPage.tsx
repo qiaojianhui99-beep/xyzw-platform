@@ -1,0 +1,231 @@
+import { HistoryOutlined, ReloadOutlined, RightOutlined } from '@ant-design/icons'
+import { useQuery } from '@tanstack/react-query'
+import { Alert, Button, Card, Empty, Select, Space, Table, Typography, type TableProps } from 'antd'
+import { useMemo, useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router'
+import { queryKeys } from '../../api/queryKeys'
+import { tasksApi, type TaskRun, type TaskTemplate } from '../../api/tasks'
+import { RunStatusTag } from '../../components/common/StatusTags'
+import { formatDateTime } from '../../utils/format'
+import { apiErrorMessage } from '../../utils/request'
+
+const { Text } = Typography
+const PAGE_SIZE = 20
+
+export function RunsPage() {
+  const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [page, setPage] = useState(1)
+
+  const schedulesQuery = useQuery({
+    queryKey: queryKeys.scheduledTasks,
+    queryFn: tasksApi.listScheduled,
+  })
+  const templatesQuery = useQuery({
+    queryKey: queryKeys.taskTemplates,
+    queryFn: tasksApi.listTemplates,
+  })
+
+  const schedules = useMemo(() => schedulesQuery.data ?? [], [schedulesQuery.data])
+  const templates = useMemo(() => templatesQuery.data ?? [], [templatesQuery.data])
+  const templateById = useMemo(() => {
+    const map = new Map<string, TaskTemplate>()
+    for (const t of templates) {
+      if (t.id) map.set(t.id, t)
+    }
+    return map
+  }, [templates])
+
+  const selectedTaskId = searchParams.get('taskId') ?? schedules[0]?.id ?? ''
+
+  const runsQuery = useQuery({
+    queryKey: queryKeys.taskRuns(selectedTaskId, page, PAGE_SIZE),
+    queryFn: () => tasksApi.listRuns(selectedTaskId, page, PAGE_SIZE),
+    enabled: Boolean(selectedTaskId),
+  })
+
+  const records = runsQuery.data?.records ?? []
+  const total = runsQuery.data?.total ?? 0
+
+  const handleSelectTask = (taskId: string) => {
+    setPage(1)
+    const next = new URLSearchParams(searchParams)
+    next.set('taskId', taskId)
+    setSearchParams(next, { replace: true })
+  }
+
+  const columns: TableProps<TaskRun>['columns'] = [
+    {
+      title: 'Run ID',
+      dataIndex: 'id',
+      key: 'id',
+      width: 200,
+      render: (id: string | undefined) => (
+        <Link to={`/tasks/runs/${id ?? ''}`} className="mono-num" style={{ fontSize: 13 }}>
+          {(id ?? '').slice(0, 8) || '—'}
+        </Link>
+      ),
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      key: 'status',
+      width: 120,
+      render: (status: string | undefined) => <RunStatusTag status={status} />,
+    },
+    {
+      title: '计划时间',
+      dataIndex: 'scheduledFor',
+      key: 'scheduledFor',
+      width: 185,
+      render: (v: string | undefined) => (
+        <span className="mono-num" style={{ color: 'var(--color-text-secondary)', fontSize: 13 }}>
+          {formatDateTime(v)}
+        </span>
+      ),
+    },
+    {
+      title: '开始时间',
+      dataIndex: 'startedAt',
+      key: 'startedAt',
+      width: 185,
+      render: (v: string | undefined) => (
+        <span className="mono-num" style={{ color: 'var(--color-text-secondary)', fontSize: 13 }}>
+          {formatDateTime(v)}
+        </span>
+      ),
+    },
+    {
+      title: '结束时间',
+      dataIndex: 'finishedAt',
+      key: 'finishedAt',
+      width: 185,
+      render: (v: string | undefined) => (
+        <span className="mono-num" style={{ color: 'var(--color-text-secondary)', fontSize: 13 }}>
+          {formatDateTime(v)}
+        </span>
+      ),
+    },
+    {
+      title: '操作',
+      key: 'actions',
+      width: 120,
+      fixed: 'right',
+      render: (_, record) => (
+        <Button
+          type="link"
+          size="small"
+          icon={<RightOutlined />}
+          aria-label={`查看 Run ${record.id ?? ''}`}
+          onClick={() => record.id && navigate(`/tasks/runs/${record.id}`)}
+        >
+          详情与日志
+        </Button>
+      ),
+    },
+  ]
+
+  const selectedTask = schedules.find((s) => s.id === selectedTaskId)
+  const selectedTemplate = selectedTask?.templateId
+    ? templateById.get(selectedTask.templateId)
+    : undefined
+
+  return (
+    <Space direction="vertical" size={16} style={{ width: '100%' }}>
+      <Card className="console-card" styles={{ body: { padding: '16px 20px' } }}>
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+          }}
+        >
+          <Space wrap>
+            <HistoryOutlined style={{ color: 'var(--color-accent)' }} />
+            <Text strong>执行记录</Text>
+            <Select
+              value={selectedTaskId || undefined}
+              onChange={handleSelectTask}
+              placeholder="选择定时计划筛选 Run"
+              style={{ minWidth: 280 }}
+              options={schedules.map((s) => {
+                const tpl = s.templateId ? templateById.get(s.templateId) : undefined
+                return {
+                  value: s.id ?? '',
+                  label: `${tpl?.name ?? '未知模板'} · ${s.cron ?? ''}`,
+                }
+              })}
+            />
+            {selectedTemplate && (
+              <Text type="secondary" style={{ fontSize: 13 }}>
+                {selectedTemplate.kind}
+              </Text>
+            )}
+          </Space>
+          <Space wrap>
+            <Button
+              icon={<ReloadOutlined />}
+              loading={runsQuery.isFetching}
+              disabled={!selectedTaskId}
+              onClick={() => {
+                void runsQuery.refetch()
+                void schedulesQuery.refetch()
+              }}
+            >
+              刷新
+            </Button>
+          </Space>
+        </div>
+      </Card>
+
+      {(schedulesQuery.isError || runsQuery.isError) && (
+        <Alert
+          type="error"
+          showIcon
+          title="加载执行记录失败"
+          description={apiErrorMessage(runsQuery.error ?? schedulesQuery.error)}
+          action={
+            <Button size="small" onClick={() => void runsQuery.refetch()}>
+              重试
+            </Button>
+          }
+        />
+      )}
+
+      {!schedulesQuery.isPending && schedules.length === 0 ? (
+        <Card className="console-card">
+          <Empty description="还没有定时计划，创建计划并手动触发后即可在此查看 Run 记录">
+            <Button type="primary" onClick={() => navigate('/tasks/schedules')}>
+              前往定时计划
+            </Button>
+          </Empty>
+        </Card>
+      ) : (
+        <Card className="console-card" styles={{ body: { padding: 0 } }}>
+          <Table<TaskRun>
+            rowKey={(r) => r.id ?? ''}
+            columns={columns}
+            dataSource={records}
+            loading={schedulesQuery.isPending || runsQuery.isPending}
+            scroll={{ x: 900 }}
+            pagination={{
+              current: page,
+              pageSize: PAGE_SIZE,
+              total,
+              showSizeChanger: false,
+              showTotal: (count) => `共 ${count} 条`,
+              onChange: (nextPage) => setPage(nextPage),
+            }}
+            locale={{
+              emptyText: (
+                <Empty description="该计划暂无 Run 记录，可在定时计划页点击“触发”手动生成" />
+              ),
+            }}
+          />
+        </Card>
+      )}
+    </Space>
+  )
+}

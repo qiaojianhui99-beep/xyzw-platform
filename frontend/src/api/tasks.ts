@@ -9,6 +9,7 @@ export type ScheduledTask = components['schemas']['ScheduledTaskView']
 export type ScheduledTaskPayload = components['schemas']['ScheduledTaskRequest']
 export type TaskRun = components['schemas']['TaskRunView']
 export type TaskRunDetail = components['schemas']['TaskRunDetailView']
+export type TaskRunStep = components['schemas']['TaskRunStepView']
 export type TaskRunPage = components['schemas']['TaskRunPage']
 export type TaskLog = components['schemas']['TaskLogView']
 
