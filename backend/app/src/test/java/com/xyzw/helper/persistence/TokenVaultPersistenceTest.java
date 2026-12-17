@@ -60,7 +60,7 @@ class TokenVaultPersistenceTest {
     void migrationReappliesCleanlyAndOwnershipIndexExists() {
         assertEquals(0, flyway.migrate().migrationsExecuted);
         assertEquals(4, jdbc.queryForObject(
-                "SELECT count(*) FROM flyway_schema_history WHERE success AND version IN ('1','2','3','4')",
+                "SELECT count(*) FROM flyway_schema_history WHERE success AND version IN ('1','2','4','8')",
                 Integer.class));
         assertEquals(1, jdbc.queryForObject(
                 "SELECT count(*) FROM pg_indexes WHERE schemaname = 'public' "
@@ -70,6 +70,34 @@ class TokenVaultPersistenceTest {
                 "SELECT count(*) FROM pg_indexes WHERE schemaname = 'public' "
                         + "AND tablename = 'token_group_members' AND indexname = 'idx_token_group_members_token'",
                 Integer.class));
+        String partialIndexDef = jdbc.queryForObject("""
+                SELECT indexdef FROM pg_indexes
+                WHERE schemaname = 'public'
+                  AND tablename = 'game_tokens'
+                  AND indexname = 'uk_game_tokens_user_fingerprint'
+                """, String.class);
+        assertNotNull(partialIndexDef);
+        assertTrue(partialIndexDef.contains("UNIQUE INDEX"), "应为唯一索引: " + partialIndexDef);
+        assertTrue(partialIndexDef.contains("REVOKED"), "应过滤 REVOKED 记录（R2 部分唯一索引）: " + partialIndexDef);
+    }
+
+    @Test
+    void revokedTokenDoesNotBlockReinsertingSameFingerprintForSameUser() {
+        UserEntity alice = newUser("alice");
+        String fingerprint = "9".repeat(64);
+
+        GameTokenEntity first = insertToken(alice.getId(), fingerprint);
+        assertEquals(1, tokens.countByUserAndFingerprint(alice.getId(), fingerprint));
+
+        assertEquals(1, tokens.revoke(first.getId(), alice.getId()));
+        assertEquals(0, tokens.countByUserAndFingerprint(alice.getId(), fingerprint),
+                "REVOKED 记录不得计入判重");
+
+        GameTokenEntity reimported = insertToken(alice.getId(), fingerprint);
+        assertNotEquals(first.getId(), reimported.getId());
+        assertEquals(1, tokens.countByUserAndFingerprint(alice.getId(), fingerprint));
+        assertThrows(DataIntegrityViolationException.class, () -> insertToken(alice.getId(), fingerprint),
+                "同用户两条 ACTIVE 仍受部分唯一索引拦截");
     }
 
     @Test

@@ -25,11 +25,15 @@ import tools.jackson.databind.json.JsonMapper;
 import java.util.List;
 import java.util.UUID;
 
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.notNullValue;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -102,6 +106,8 @@ class TaskDomainIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.name").value("日常"))
                 .andExpect(jsonPath("$.data.config.days").value(1))
+                .andExpect(jsonPath("$.data.createdAt", notNullValue()))
+                .andExpect(jsonPath("$.data.updatedAt", notNullValue()))
                 .andReturn();
         UUID templateId = UUID.fromString(mapper.readTree(created.getResponse().getContentAsString())
                 .get("data").get("id").asString());
@@ -228,6 +234,71 @@ class TaskDomainIntegrationTest {
         mvc.perform(get("/api/v1/scheduled-tasks").header(AUTH, bearer(alice)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(0));
+    }
+
+    @Test
+    void templateConfigSizeLimitAllows64KbAndRejectsOverLimitWithoutEcho() throws Exception {
+        UserEntity alice = createUser("alice");
+        String exactConfig = "{\"d\":\"" + "x".repeat(64 * 1024 - 8) + "\"}";
+        mvc.perform(post("/api/v1/task-templates").header(AUTH, bearer(alice))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"max-ok\",\"kind\":\"sign_in\",\"config\":" + exactConfig + "}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.createdAt", notNullValue()))
+                .andExpect(jsonPath("$.data.updatedAt", notNullValue()));
+
+        String sentinel = "TEMPLATE-SECRET-SENTINEL";
+        int pad = 64 * 1024 - 8 + 1 - sentinel.length();
+        String overConfig = "{\"d\":\"" + sentinel + "y".repeat(pad) + "\"}";
+        mvc.perform(post("/api/v1/task-templates").header(AUTH, bearer(alice))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"too-large\",\"kind\":\"sign_in\",\"config\":" + overConfig + "}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(content().string(not(containsString(sentinel))));
+    }
+
+    @Test
+    void revokedTargetTokenIsFilteredFromListAndPauseAndTaskCanBeSavedWithRemainingTargets() throws Exception {
+        UserEntity alice = createUser("alice");
+        UUID keptToken = insertToken(alice);
+        UUID revokedToken = insertToken(alice);
+        UUID templateId = createTemplate(alice, "tpl-r6", "k", "{}");
+
+        // R7: create 返回非空 createdAt / updatedAt
+        MvcResult created = mvc.perform(post("/api/v1/scheduled-tasks").header(AUTH, bearer(alice))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(taskBody(templateId, "0 0 12 * * *", List.of(keptToken, revokedToken))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.createdAt", notNullValue()))
+                .andExpect(jsonPath("$.data.updatedAt", notNullValue()))
+                .andReturn();
+        UUID taskId = UUID.fromString(mapper.readTree(created.getResponse().getContentAsString())
+                .get("data").get("id").asString());
+
+        // 软删目标 token
+        jdbc.update("UPDATE game_tokens SET status = 'REVOKED' WHERE id = ?", revokedToken);
+
+        // R6: list 与 pause 均不返回已软删 token
+        mvc.perform(get("/api/v1/scheduled-tasks").header(AUTH, bearer(alice)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].targetTokenIds.length()").value(1))
+                .andExpect(jsonPath("$.data[0].targetTokenIds[0]").value(keptToken.toString()));
+
+        mvc.perform(post("/api/v1/scheduled-tasks/" + taskId + "/pause").header(AUTH, bearer(alice)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("PAUSED"))
+                .andExpect(jsonPath("$.data.targetTokenIds.length()").value(1))
+                .andExpect(jsonPath("$.data.targetTokenIds[0]").value(keptToken.toString()));
+
+        // 使用列表返回的剩余目标可直接保存更新
+        mvc.perform(put("/api/v1/scheduled-tasks/" + taskId).header(AUTH, bearer(alice))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(taskBody(templateId, "0 15 9 * * *", List.of(keptToken))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.cron").value("0 15 9 * * *"))
+                .andExpect(jsonPath("$.data.targetTokenIds.length()").value(1))
+                .andExpect(jsonPath("$.data.targetTokenIds[0]").value(keptToken.toString()));
     }
 
     private UserEntity createUser(String username) {

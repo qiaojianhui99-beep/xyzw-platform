@@ -234,6 +234,87 @@ class GameTokenApiIntegrationTest {
     }
 
     @Test
+    void revokedTokenCanBeReimportedWithNewIdAndAuditKeepsNoPlaintext() throws Exception {
+        UserEntity alice = createUser("alice");
+        String credential = "reimport-secret-xyz";
+        String body = importBody("wechat", "alice-reimport", credential);
+
+        UUID firstId = importToken(alice, credential);
+        mvc.perform(delete("/api/v1/game-tokens/" + firstId).header(AUTH, bearer(alice)))
+                .andExpect(status().isOk());
+
+        // 软删后 preview 不再判重，confirm 生成新 ID 且旧记录保持 REVOKED
+        mvc.perform(post("/api/v1/game-tokens/import/preview")
+                        .header(AUTH, bearer(alice)).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].duplicate").value(false));
+
+        MvcResult reimported = mvc.perform(post("/api/v1/game-tokens/import/confirm")
+                        .header(AUTH, bearer(alice)).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].status").value("ACTIVE"))
+                .andExpect(content().string(not(containsString(credential))))
+                .andReturn();
+        UUID secondId = UUID.fromString(mapper.readTree(reimported.getResponse().getContentAsString())
+                .get("data").get(0).get("id").asString());
+        assertNotEquals(firstId, secondId);
+        assertEquals("REVOKED", jdbc.queryForObject(
+                "SELECT status FROM game_tokens WHERE id = ?", String.class, firstId));
+        assertEquals("ACTIVE", jdbc.queryForObject(
+                "SELECT status FROM game_tokens WHERE id = ?", String.class, secondId));
+
+        // 再次导入仍与新的 ACTIVE 记录冲突
+        mvc.perform(post("/api/v1/game-tokens/import/confirm")
+                        .header(AUTH, bearer(alice)).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("TOKEN_DUPLICATE"));
+
+        assertEquals(2, jdbc.queryForObject(
+                "SELECT count(*) FROM audit_logs WHERE action = 'TOKEN_IMPORT'", Integer.class));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT count(*) FROM audit_logs WHERE action = 'TOKEN_DELETE'", Integer.class));
+        String allAudit = jdbc.queryForObject(
+                "SELECT coalesce(string_agg(coalesce(detail::text, ''), ' '), '') FROM audit_logs", String.class);
+        assertFalse(allAudit.contains(credential), "审计不得出现明文凭据");
+    }
+
+    @Test
+    void deletedTokenIsFilteredOutFromGroupMembersList() throws Exception {
+        UserEntity alice = createUser("alice");
+        UUID keptToken = importToken(alice, "group-keep-secret-1");
+        UUID revokedToken = importToken(alice, "group-revoke-secret-2");
+
+        MvcResult created = mvc.perform(post("/api/v1/game-tokens/groups").header(AUTH, bearer(alice))
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"name":"filter-group"}
+                                """))
+                .andExpect(status().isOk())
+                .andReturn();
+        UUID groupId = UUID.fromString(mapper.readTree(created.getResponse().getContentAsString())
+                .get("data").get("id").asString());
+
+        mvc.perform(post("/api/v1/game-tokens/groups/" + groupId + "/members")
+                        .header(AUTH, bearer(alice)).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"tokenId\":\"" + keptToken + "\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/v1/game-tokens/groups/" + groupId + "/members")
+                        .header(AUTH, bearer(alice)).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"tokenId\":\"" + revokedToken + "\"}"))
+                .andExpect(status().isOk());
+
+        mvc.perform(delete("/api/v1/game-tokens/" + revokedToken).header(AUTH, bearer(alice)))
+                .andExpect(status().isOk());
+
+        mvc.perform(get("/api/v1/game-tokens/groups").header(AUTH, bearer(alice)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].tokenIds.length()").value(1))
+                .andExpect(jsonPath("$.data[0].tokenIds[0]").value(keptToken.toString()));
+        // 成员关联历史行仍保留，仅查询侧过滤 REVOKED
+        assertEquals(2, jdbc.queryForObject(
+                "SELECT count(*) FROM token_group_members WHERE group_id = ?", Integer.class, groupId));
+    }
+
+    @Test
     void updateRotatesCredentialAndRejectsDuplicateFingerprint() throws Exception {
         UserEntity alice = createUser("alice");
         UUID tokenId = importToken(alice, "rotate-secret-abc");

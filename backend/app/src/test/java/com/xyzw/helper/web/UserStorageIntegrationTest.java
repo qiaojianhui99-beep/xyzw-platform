@@ -30,9 +30,12 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -173,6 +176,45 @@ class UserStorageIntegrationTest {
         mvc.perform(get("/api/v1/user-storage").header(AUTH, bearer))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(0));
+    }
+
+    @Test
+    void jsonPayloadSizeLimitAllowsExact64KbAndRejectsOneByteOverWithoutEcho() throws Exception {
+        UserEntity alice = createUser("alice");
+        String bearer = bearer(alice);
+        String path = "/api/v1/user-storage/size-boundary";
+
+        // 序列化后的 JSON 字符串为 {"d":"<chars>"}，壳开销 8 字节，精确凑齐 65536 字节（64KB）
+        String exactBody = "{\"value\":{\"d\":\"" + "a".repeat(64 * 1024 - 8) + "\"}}";
+        mvc.perform(put(path).header(AUTH, bearer).header("If-Match", "0")
+                        .contentType(MediaType.APPLICATION_JSON).content(exactBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.version").value(1));
+
+        // 64KB + 1 字节 → 422 VALIDATION_FAILED，且错误消息不回显载荷内容
+        String sentinel = "SENTINEL-DO-NOT-ECHO";
+        int pad = 64 * 1024 - 8 + 1 - sentinel.length();
+        String oversizedBody = "{\"value\":{\"d\":\"" + sentinel + "b".repeat(pad) + "\"}}";
+        mvc.perform(put(path).header(AUTH, bearer).header("If-Match", "1")
+                        .contentType(MediaType.APPLICATION_JSON).content(oversizedBody))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(content().string(not(containsString(sentinel))));
+
+        // 多字节 UTF-8 字符（字符数 < 64K 但 UTF-8 字节数 > 64KB）同样被拒
+        String multiByteBody = "{\"value\":{\"d\":\"" + "中".repeat(22_000) + "\"}}";
+        mvc.perform(put(path).header(AUTH, bearer).header("If-Match", "1")
+                        .contentType(MediaType.APPLICATION_JSON).content(multiByteBody))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+        // 超限被拒后原记录仍为 v1，409 冲突分支不受影响
+        mvc.perform(put(path).header(AUTH, bearer).header("If-Match", "0")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"value\":{\"d\":\"small\"}}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("STORAGE_VERSION_CONFLICT"))
+                .andExpect(jsonPath("$.data.version").value(1));
     }
 
     @Test
