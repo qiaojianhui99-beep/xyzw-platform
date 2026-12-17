@@ -13,6 +13,7 @@
 | 04 | `04-BACKEND-ENGINEERING-CONVENTIONS.md` | 后端工程约定与参考项目取舍：分层、异常、DTO/VO、Security、测试验证约定 | 后端业务编码与评审前阅读 | 持续维护 |
 | 05 | `05-PHASE3-BUSINESS-PLAN.md` | **核心业务计划（v1.1）**：Phase 3——Token 保险箱（AES-256-GCM）、审计日志、任务模板/计划/Run 状态机、user_storage 云同步、旧数据迁移工具，T0~T10 任务拆解与 G3 门禁 | 开发 Phase 3 业务模块时照此执行 | T0~T10 已完成，G3 通过（验收记录 `docs/api/G3-VERIFICATION.md`；Redis 原生服务停用待管理员） |
 | 05a | `05a-PHASE3-REVIEW-FIX-PLAN.md` | **Phase 3 复审整改计划与执行记录**：R1~R10 逐项方案、验收与待决策项 | 推进控制面整改与核对待办时阅读 | 全部落地（2026-12-17）：R1～R10 及 R1～R8 定向回归用例已全部完成（见 §8） |
+| 06 | `06-PHASE4-FRONTEND-PLAN.md` | **Phase 4 前端业务页面与后端微信扫码收口计划（v1.0）**：方案 A 后端微信扫码会话设计、视觉规范承接、前端路由与 T0~T8 拆解、G4 门禁 | 推进 Phase 4 开发前评审与逐项落地时阅读 | 草案就位（2026-12-17），待审后按 T0~T8 实施 |
 
 ## 阅读顺序
 
