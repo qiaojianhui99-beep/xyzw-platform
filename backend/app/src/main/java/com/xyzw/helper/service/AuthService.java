@@ -30,6 +30,8 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.util.WebUtils;
 
 import java.util.List;
@@ -193,9 +195,10 @@ public class AuthService {
     }
 
     /**
-     * 改密（§3.5）：单条 UPDATE 原子提交 av+1 → 全端撤销 → 为当前会话重建（sid 沿用）并重签。
-     * Redis 撤销在 DB 提交后执行；残留会话由过滤器 av 回源校验兜底。
+     * 改密（§3.5）：DB 更新与审计在同一事务内原子提交；提交后撤销全端会话并为当前会话重建（sid 沿用）重签。
+     * Redis 撤销失败时由过滤器 av 回源校验兜底；事务回滚则不触碰 Redis、不下发新 Cookie。
      */
+    @Transactional
     public AuthPayload changePassword(com.xyzw.helper.security.AuthPrincipal principal,
                                       PasswordChangeRequest request,
                                       HttpServletResponse httpResponse) {
@@ -211,17 +214,31 @@ public class AuthService {
         ThrowUtils.throwIf(userMapper.updatePasswordBumpVersion(user.getId(), newHash) != 1,
                 ErrorCode.INTERNAL_ERROR, "改密未生效");
         long newAuthVersion = user.getAuthVersion() + 1;
-
-        // 全端撤销：逐个 DEL + 清 Set；当前会话沿用已验证 Access Token 的 sid 与新 secret 重建。
-        revokeAllWithRetry(user.getId());
-        RefreshToken next = RefreshToken.renewSecret(principal.sid());
-        long ttlMillis = sessionStore.create(user.getId(), newAuthVersion, next);
-        setRefreshCookie(httpResponse, next, ttlMillis);
-        List<String> roles = userRoleMapper.findRoleNames(user.getId());
-        String accessToken = jwtTokenProvider.issue(user.getId(), next.sid(), newAuthVersion, roles);
         auditRecorder.record(principal.userId(), "PASSWORD_CHANGE", "user",
                 principal.userId().toString(), Map.of());
-        return new AuthPayload(accessToken, jwtTokenProvider.accessTokenTtlSeconds(), toView(user, roles));
+        List<String> roles = userRoleMapper.findRoleNames(user.getId());
+        String accessToken = jwtTokenProvider.issue(user.getId(), principal.sid(), newAuthVersion, roles);
+        AuthPayload payload = new AuthPayload(accessToken, jwtTokenProvider.accessTokenTtlSeconds(),
+                toView(user, roles));
+
+        Runnable sessionRebuild = () -> {
+            // 全端撤销：逐个 DEL + 清 Set；当前会话沿用已验证 Access Token 的 sid 与新 secret 重建。
+            revokeAllWithRetry(user.getId());
+            RefreshToken next = RefreshToken.renewSecret(principal.sid());
+            long ttlMillis = sessionStore.create(user.getId(), newAuthVersion, next);
+            setRefreshCookie(httpResponse, next, ttlMillis);
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    sessionRebuild.run();
+                }
+            });
+        } else {
+            sessionRebuild.run();
+        }
+        return payload;
     }
 
     /** 管理员踢人（§3.6）：目标 av+1 + 全部会话撤销；允许踢自己，不重签。 */
