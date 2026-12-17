@@ -9,11 +9,13 @@
 
 技术栈：React 19 + Vite + TypeScript + Ant Design 6（`frontend/`）；Java 21 + Spring Boot 4.2 + MyBatis-Flex + PostgreSQL 17 + Redis 8（`backend/`）。
 
-当前进度：认证阶段 T0～T8 主链路已实现：用户/角色持久层、注册/登录、JWT 鉴权、Redis 会话与原子轮换、刷新/登出、改密、管理员踢人、双维度限流，以及前端登录页、路由守卫/会话恢复、单飞刷新、跨页签广播；收尾项与执行记录见认证设计文档。
+当前进度：Phase 0～3 已完成（认证、Token 保险箱、审计、任务域、云同步、迁移工具，G3 通过）；2026-12-17 落地复审整改 R3/R5/R6/R7/R8/R9 与文档同步（见 [docs/05a-PHASE3-REVIEW-FIX-PLAN.md](docs/05a-PHASE3-REVIEW-FIX-PLAN.md) §8），R1/R4 与 R2 迁移项暂缓。Phase 4～6（前端业务页面、Java Worker/BON、容器化）尚未启动。收尾项与执行记录见各阶段文档。
 
 后端验证：在 `backend/` 执行 `./mvnw verify`（Windows：`.\mvnw.cmd verify`），集成测试需要 Docker，自动创建独立 PostgreSQL 17 和 Redis 8.2 容器，不使用本地开发库。前端验证：在 `frontend/` 执行 `pnpm lint && pnpm typecheck && pnpm test && pnpm build`。
 
 ## 默认管理员账号
+
+> 注意：当前 `V3__seed_admin.sql` 仍位于默认 Flyway 迁移路径，因此所有加载默认 location 的环境都会创建该账号；生产环境种子隔离（复审整改 R1/R4）尚未落地，部署生产前必须处理。
 
 数据库迁移 `backend/app/src/main/resources/db/migration/V3__seed_admin.sql` 创建默认账号：
 
