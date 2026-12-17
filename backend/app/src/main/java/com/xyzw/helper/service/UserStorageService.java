@@ -6,6 +6,7 @@ import com.xyzw.helper.mapper.UserStorageMapper;
 import com.xyzw.helper.model.dto.UserStorageMetaView;
 import com.xyzw.helper.model.dto.UserStorageView;
 import com.xyzw.helper.model.entity.UserStorageEntity;
+import com.xyzw.helper.support.JsonPayloads;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
@@ -94,11 +95,14 @@ public class UserStorageService {
 
     private String serializeValue(JsonNode value) {
         ThrowUtils.throwIf(value == null || value.isNull(), ErrorCode.VALIDATION_FAILED, "value 不能为空");
+        String json;
         try {
-            return objectMapper.writeValueAsString(value);
+            json = objectMapper.writeValueAsString(value);
         } catch (RuntimeException e) {
             throw new IllegalStateException("存储值序列化失败", e);
         }
+        JsonPayloads.requireWithinLimit(json, JsonPayloads.MAX_JSON_BYTES);
+        return json;
     }
 
     private UserStorageView toView(UserStorageEntity entity) {

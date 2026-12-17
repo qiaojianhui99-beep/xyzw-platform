@@ -20,7 +20,6 @@ import com.xyzw.helper.model.entity.TokenGroupMemberEntity;
 import com.xyzw.helper.security.TokenCipher;
 import com.xyzw.helper.security.TokenRevealRateLimiter;
 import com.xyzw.helper.support.AuditRecorder;
-import org.postgresql.util.PSQLException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,6 +36,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+
+import static com.xyzw.helper.support.ConstraintViolations.isConstraint;
 
 /**
  * Token 保险箱业务（Phase 3 T3）。
@@ -268,15 +269,5 @@ public class TokenVaultService {
             return "****";
         }
         return credential.substring(0, 3) + "****" + credential.substring(length - 3);
-    }
-
-    private static boolean isConstraint(Throwable exception, String constraintName) {
-        for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
-            if (cause instanceof PSQLException pg && pg.getServerErrorMessage() != null
-                    && constraintName.equals(pg.getServerErrorMessage().getConstraint())) {
-                return true;
-            }
-        }
-        return false;
     }
 }

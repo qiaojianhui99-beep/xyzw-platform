@@ -8,7 +8,7 @@ import com.xyzw.helper.mapper.TaskTemplateMapper;
 import com.xyzw.helper.model.dto.TaskTemplateRequest;
 import com.xyzw.helper.model.dto.TaskTemplateView;
 import com.xyzw.helper.model.entity.TaskTemplateEntity;
-import org.postgresql.util.PSQLException;
+import com.xyzw.helper.support.JsonPayloads;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,6 +17,8 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.util.List;
 import java.util.UUID;
+
+import static com.xyzw.helper.support.ConstraintViolations.isConstraint;
 
 /** 任务模板 CRUD（T6）：所有读写带 userId；被计划任务引用时删除按 RESTRICT 拒绝（409）。 */
 @Service
@@ -76,11 +78,14 @@ public class TaskTemplateService {
 
     private String serializeConfig(JsonNode config) {
         JsonNode actual = config == null || config.isNull() ? objectMapper.createObjectNode() : config;
+        String json;
         try {
-            return objectMapper.writeValueAsString(actual);
+            json = objectMapper.writeValueAsString(actual);
         } catch (RuntimeException e) {
             throw new IllegalStateException("任务配置序列化失败", e);
         }
+        JsonPayloads.requireWithinLimit(json, JsonPayloads.MAX_JSON_BYTES);
+        return json;
     }
 
     private JsonNode parseConfig(String config) {
@@ -94,15 +99,5 @@ public class TaskTemplateService {
     private TaskTemplateView toView(TaskTemplateEntity entity) {
         return new TaskTemplateView(entity.getId(), entity.getName(), entity.getKind(),
                 parseConfig(entity.getConfig()), entity.getCreatedAt(), entity.getUpdatedAt());
-    }
-
-    private static boolean isConstraint(Throwable exception, String constraintName) {
-        for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
-            if (cause instanceof PSQLException pg && pg.getServerErrorMessage() != null
-                    && constraintName.equals(pg.getServerErrorMessage().getConstraint())) {
-                return true;
-            }
-        }
-        return false;
     }
 }

@@ -9,13 +9,14 @@ import com.xyzw.helper.model.dto.GameRoleRequest;
 import com.xyzw.helper.model.dto.GameRoleView;
 import com.xyzw.helper.model.entity.GameRoleEntity;
 import com.xyzw.helper.model.entity.GameTokenEntity;
-import org.postgresql.util.PSQLException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.UUID;
+
+import static com.xyzw.helper.support.ConstraintViolations.isConstraint;
 
 /**
  * 游戏角色 CRUD（Phase 3 T5）：先校验 token 归属当前用户（不存在或他人 → 404 TOKEN_NOT_FOUND），
@@ -93,15 +94,5 @@ public class GameRoleService {
     private static GameRoleView toView(GameRoleEntity role) {
         return new GameRoleView(role.getId(), role.getTokenId(), role.getRoleKey(),
                 role.getNickname(), role.getServer());
-    }
-
-    private static boolean isConstraint(Throwable exception, String constraintName) {
-        for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
-            if (cause instanceof PSQLException pg && pg.getServerErrorMessage() != null
-                    && constraintName.equals(pg.getServerErrorMessage().getConstraint())) {
-                return true;
-            }
-        }
-        return false;
     }
 }

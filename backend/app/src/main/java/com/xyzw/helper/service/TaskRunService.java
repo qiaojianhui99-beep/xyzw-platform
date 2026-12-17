@@ -15,7 +15,6 @@ import com.xyzw.helper.model.dto.TaskRunView;
 import com.xyzw.helper.model.entity.ScheduledTaskRunEntity;
 import com.xyzw.helper.model.entity.TaskLogEntity;
 import com.xyzw.helper.model.entity.TaskRunStepEntity;
-import org.postgresql.util.PSQLException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,6 +24,8 @@ import tools.jackson.databind.ObjectMapper;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
+
+import static com.xyzw.helper.support.ConstraintViolations.isConstraint;
 
 /**
  * Run 状态机骨架（T7）。
@@ -165,15 +166,5 @@ public class TaskRunService {
     private static TaskLogView toLogView(TaskLogEntity log) {
         return new TaskLogView(log.getId(), log.getSeq(), log.getLevel(), log.getMessage(),
                 log.getCreatedAt());
-    }
-
-    private static boolean isConstraint(Throwable exception, String constraintName) {
-        for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
-            if (cause instanceof PSQLException pg && pg.getServerErrorMessage() != null
-                    && constraintName.equals(pg.getServerErrorMessage().getConstraint())) {
-                return true;
-            }
-        }
-        return false;
     }
 }
