@@ -70,7 +70,7 @@ INSERT INTO user_roles (name) VALUES ('ROLE_USER'), ('ROLE_ADMIN');
 - 全表 UUID 主键 + `timestamptz` + snake_case，对齐架构 §3.6 核心表规范。
 - `username` 在注册校验后统一 `toLowerCase(Locale.ROOT)` 再入库，登录同规则规范化；唯一索引天然保证大小写唯一。规则写入 §3.1。
 - `auth_version` 是「全端下线」唯一事实源：**JwtAuthenticationFilter 每次请求直接查 `users` 主键**（`auth_version`、`status`），不经过 Redis 缓存，改密/踢人提交后即生效。这是对架构 §3.5.1「av 缓存」的收紧（去掉 `auth:user:av`），对应 ADR 在 T9 记录。
-- 首用户授 ROLE_ADMIN 仅在 `xyzw.auth.bootstrap-admin-first-user=true`（local profile 默认 true，prod 默认 false）时启用，在注册事务内先取 `SELECT pg_advisory_xact_lock(hashtext('xyzw:first-user'))` 串行化，再判断 `NOT EXISTS(users)`；生产由运维脚本/环境变量种子管理员。
+- 首用户授 ROLE_ADMIN 仅在 `xyzw.auth.bootstrap-admin-first-user=true`（local profile 默认 true，prod 默认 false）时启用，在注册事务内先取 `SELECT pg_advisory_xact_lock(hashtext('xyzw:first-user'))` 串行化，再判断 `NOT EXISTS(users)`；默认管理员种子 `V3__seed_admin.sql` 位于 `db/seed-local/`，仅 `local` / `test` profile 加载，`prod` 默认仅加载 `classpath:db/migration`（不自动建号）。生产首个管理员由运维在完成 V1/V2 迁移后手工执行带独立强密码 BCrypt(cost=10) 哈希的 SQL 插入 `users` 与 `user_user_roles`（如升级自曾应用过旧 V3 的历史库，上线前执行一次 `flyway repair` 或临时配置 `spring.flyway.ignore-migration-patterns: "*:missing"`）。
 - 注册的并发用户名冲突（`DuplicateKeyException`）映射为 `USERNAME_TAKEN` 409。
 
 ## 2. Redis 数据模型（MVP 集合，全部落地）

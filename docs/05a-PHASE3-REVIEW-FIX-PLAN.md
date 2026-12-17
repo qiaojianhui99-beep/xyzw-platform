@@ -5,7 +5,7 @@
 | 编制日期 | 2026-12-16 |
 | 审查对象 | `C:\TSCode\My\xyzw\xyzw-helper-v2` 工作区相对 `main@d56ff8c` 的未提交改动（Phase 3：T0 收尾 + T1~T10） |
 | 依据 | 两轮代码复审结论 + 本地开发库（Docker `xyzw-v2-postgres`）实测 + `backend/app/target/surefire-reports`（18 个测试类，117 用例，0 失败，16:36 生成） |
-| 状态 | **部分落地（2026-12-17）**：R3、R5、R6、R7、R8、R9、R10 已落地；R1/R4 与 R2 的迁移因既有测试锁定暂缓（见 §8） |
+| 状态 | **全部落地（2026-12-17）**：R1～R10 已全部落地，R1～R8 定向回归用例补齐（见 §8） |
 | 约定 | 标注 `[决策]` 的项需要你拍板；其余为默认执行方案 |
 
 ---
@@ -380,6 +380,7 @@ pnpm lint && pnpm typecheck && pnpm test && pnpm build
 | 2026-12-17 | R6 | 已落地 | `TokenGroupMemberMapper`、`ScheduledTaskTargetMapper` 的 `findByUser` / `findTokenIds` / `findTokenIdsByTask` 改为 JOIN `game_tokens` 并过滤 `status <> 'REVOKED'`；删除 Token 后分组与计划视图不再返回幽灵引用，计划可原样保存 | `./mvnw -B -ntp verify`：123/123 通过 |
 | 2026-12-17 | R3 | 已落地 | `AuthService.changePassword` 补 `@Transactional`，审计写入留在事务内；Redis 全端撤销/当前会话重建/下发 Cookie 移至 `afterCommit`（无事务同步的单元测试环境同步执行以保持单测语义）；DB 回滚时不触碰 Redis、不发 Cookie | `./mvnw -B -ntp verify`：123/123 通过（含 `AuthServiceTest`、`AuditLogIntegrationTest`、`AuthApiIntegrationTest`） |
 | 2026-12-17 | R7 + R8 | 已落地 | `ScheduledTaskService.create` / `TaskTemplateService.create` 插入后回读真实实体返回非空时间戳；四个 Service 的 `update*` 返回 0 或回读为空按各模块 `*_NOT_FOUND` 处理，避免并发删除窗口 NPE/500 | `./mvnw -B -ntp verify`：123/123 通过 |
-| 2026-12-17 | R1/R4 | 暂缓 | 计划将 `V3__seed_admin.sql` 移出默认 Flyway 路径并调整迁移计数；既有 `AdminSeedMigrationTest` 以默认 location 断言 7 个迁移且 admin 存在，按 Safe Refactor 约束不得修改/放宽既有测试，故未移动种子脚本，生产默认管理员风险仍待后续专步处理 | 未改动 V3，既有迁移测试保持通过 |
-| 2026-12-17 | R2 | 暂缓 | 计划新增 `V8__token_fingerprint_reimport.sql` 并将判重过滤 `REVOKED`；新增迁移会使全新库迁移计数由 7 变为 8，既有 `AdminSeedMigrationTest` 断言失败，按约束未修改测试亦未新增 V8，软删后重导仍受原唯一约束限制 | 未改动判重与唯一约束，避免预览/确认口径不一致 |
-| 2026-12-17 | R10 | 部分落地 | 同步 `docs/api/G3-VERIFICATION.md` §4 边界、`docs/05-PHASE3-BUSINESS-PLAN.md` §9 整改记录、`README.md` 当前进度与默认管理员现状说明、`docs/00-README.md` 文档索引（追加 05a） | 文档描述与当前代码一致；R1/R4 相关生产种子说明待后续落地后再更新 |
+| 2026-12-17 | R1/R4 | 已落地 | `V3__seed_admin.sql` 原样迁至 `db/seed-local/`（校验和保持 `-946188585`）；`application.yml` 与 `application-prod.yml` 显式配置 `spring.flyway.locations: classpath:db/migration`（生产不创建默认管理员）；`application-local.yml` 与 `application-test.yml` 配置 `classpath:db/migration,classpath:db/seed-local` | `AdminSeedMigrationTest` 3/3 通过；本地开发库以 `local` profile 启动校验 8 个迁移全绿（V3 校验和 `-946188585` 无需 repair） |
+| 2026-12-17 | R2 | 已落地 | 新增 `V8__token_fingerprint_reimport.sql` 将 `uk_game_tokens_user_fingerprint` 改为 `WHERE status <> 'REVOKED'` 部分唯一索引；`GameTokenMapper.countByUserAndFingerprint` 增加 `AND status <> 'REVOKED'`（预览/确认/轮换统一生效） | `TokenVaultPersistenceTest`（8/8）与 `GameTokenApiIntegrationTest`（10/10）全绿；本地开发库已实测应用 V8，`\d game_tokens` 确认部分唯一索引生效 |
+| 2026-12-17 | R1～R8 回归 | 已落地 | 补齐 R1/R4（`AdminSeedMigrationTest`）、R2（`TokenVaultPersistenceTest` / `GameTokenApiIntegrationTest`）、R3（`AuthServiceTest` 事务同步提交/回滚/审计异常 3 项 + InOrder）、R5（`UserStorageIntegrationTest` 64KB/64KB+1/多字节 UTF-8、`TaskDomainIntegrationTest` 64KB 模板配置）、R6（`GameTokenApiIntegrationTest` 分组过滤、`TaskDomainIntegrationTest` 计划列表/pause 过滤与保存）、R7（模板/计划创建非空时间戳）、R8（新增 `ConcurrentUpdateNotFoundTest` 覆盖 4 个 Service 并发 0 行/回读空 404） | `.\mvnw.cmd clean verify -B -ntp` 20 类 138/138 全绿且 JAR 重打包成功；前端四件套与迁移脚本单测全绿 |
+| 2026-12-17 | R10 | 已落地 | 同步 `docs/api/G3-VERIFICATION.md` §4 边界、`docs/05-PHASE3-BUSINESS-PLAN.md` §9 整改记录、`README.md` 进度与 R1/R4 生产种子隔离说明、`docs/03-AUTH-DESIGN.md` §1 生产管理员初始化说明、`docs/00-README.md` 文档索引 | 文档与代码现状完全一致 |
