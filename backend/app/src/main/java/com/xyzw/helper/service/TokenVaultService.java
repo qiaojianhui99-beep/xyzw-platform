@@ -164,8 +164,9 @@ public class TokenVaultService {
                         ErrorCode.TOKEN_DUPLICATE);
                 byte[] encrypted = tokenCipher.encrypt(userId, tokenId, CREDENTIAL_FIELD,
                         request.credential().getBytes(StandardCharsets.UTF_8));
+                int updated;
                 try {
-                    tokenMapper.updateWithCredential(tokenId, userId, request.platform(),
+                    updated = tokenMapper.updateWithCredential(tokenId, userId, request.platform(),
                             request.accountName(), encrypted, fingerprint, maskedHint);
                 } catch (DataIntegrityViolationException e) {
                     if (isConstraint(e, UK_TOKEN_USER_FINGERPRINT)) {
@@ -173,11 +174,13 @@ public class TokenVaultService {
                     }
                     throw e;
                 }
+                ThrowUtils.throwIf(updated == 0, ErrorCode.TOKEN_NOT_FOUND);
                 return new TokenSummaryView(tokenId, request.platform(), request.accountName(),
                         maskedHint, STATUS_ACTIVE, existing.getLastUsedAt());
             }
         }
-        tokenMapper.updateProfile(tokenId, userId, request.platform(), request.accountName());
+        ThrowUtils.throwIf(tokenMapper.updateProfile(tokenId, userId,
+                request.platform(), request.accountName()) == 0, ErrorCode.TOKEN_NOT_FOUND);
         return new TokenSummaryView(tokenId, request.platform(), request.accountName(),
                 maskedHint, STATUS_ACTIVE, existing.getLastUsedAt());
     }

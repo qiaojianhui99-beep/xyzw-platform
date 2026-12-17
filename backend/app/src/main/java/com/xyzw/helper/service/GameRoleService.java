@@ -67,14 +67,17 @@ public class GameRoleService {
         requireActiveOwnedToken(userId, tokenId);
         ThrowUtils.throwIf(roleMapper.findInToken(roleId, tokenId) == null,
                 ErrorCode.GAME_ROLE_NOT_FOUND);
+        int updated;
         try {
-            roleMapper.updateRole(roleId, tokenId, request.roleKey(), request.nickname(), request.server());
+            updated = roleMapper.updateRole(roleId, tokenId, request.roleKey(),
+                    request.nickname(), request.server());
         } catch (DataIntegrityViolationException e) {
             if (isConstraint(e, UK_GAME_ROLES)) {
                 throw new BusinessException(ErrorCode.GAME_ROLE_DUPLICATE);
             }
             throw e;
         }
+        ThrowUtils.throwIf(updated == 0, ErrorCode.GAME_ROLE_NOT_FOUND);
         return new GameRoleView(roleId, tokenId, request.roleKey(), request.nickname(), request.server());
     }
 

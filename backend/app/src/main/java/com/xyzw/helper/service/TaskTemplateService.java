@@ -46,8 +46,9 @@ public class TaskTemplateService {
         UUID id = UUID.randomUUID();
         String config = serializeConfig(request.config());
         templateMapper.insertTemplate(id, userId, request.name(), request.kind(), config);
-        return new TaskTemplateView(id, request.name(), request.kind(),
-                parseConfig(config), null, null);
+        TaskTemplateEntity created = templateMapper.findOwnedById(id, userId);
+        ThrowUtils.throwIf(created == null, ErrorCode.TASK_TEMPLATE_NOT_FOUND);
+        return toView(created);
     }
 
     @Transactional
@@ -55,8 +56,10 @@ public class TaskTemplateService {
         TaskTemplateEntity existing = templateMapper.findOwnedById(templateId, userId);
         ThrowUtils.throwIf(existing == null, ErrorCode.TASK_TEMPLATE_NOT_FOUND);
         String config = serializeConfig(request.config());
-        templateMapper.updateTemplate(templateId, userId, request.name(), request.kind(), config);
+        ThrowUtils.throwIf(templateMapper.updateTemplate(templateId, userId,
+                request.name(), request.kind(), config) == 0, ErrorCode.TASK_TEMPLATE_NOT_FOUND);
         TaskTemplateEntity updated = templateMapper.findOwnedById(templateId, userId);
+        ThrowUtils.throwIf(updated == null, ErrorCode.TASK_TEMPLATE_NOT_FOUND);
         return toView(updated);
     }
 

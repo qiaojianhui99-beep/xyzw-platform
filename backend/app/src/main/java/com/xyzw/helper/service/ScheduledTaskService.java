@@ -69,8 +69,9 @@ public class ScheduledTaskService {
         for (UUID tokenId : targets) {
             targetMapper.insertTarget(id, tokenId, userId);
         }
-        return new ScheduledTaskView(id, request.templateId(), cron, STATUS_ENABLED,
-                targets.stream().sorted().toList(), null, null);
+        ScheduledTaskEntity created = taskMapper.findOwnedById(id, userId);
+        ThrowUtils.throwIf(created == null, ErrorCode.SCHEDULED_TASK_NOT_FOUND);
+        return toView(created, targets.stream().sorted().toList());
     }
 
     @Transactional
@@ -79,14 +80,15 @@ public class ScheduledTaskService {
         String cron = validateCron(request.cron());
         requireOwnedTemplate(userId, request.templateId());
         List<UUID> targets = validateTargets(userId, request.targetTokenIds());
-        taskMapper.updateTask(taskId, userId, request.templateId(), cron);
+        ThrowUtils.throwIf(taskMapper.updateTask(taskId, userId, request.templateId(), cron) == 0,
+                ErrorCode.SCHEDULED_TASK_NOT_FOUND);
         targetMapper.deleteAllForTask(taskId, userId);
         for (UUID tokenId : targets) {
             targetMapper.insertTarget(taskId, tokenId, userId);
         }
         ScheduledTaskEntity updated = taskMapper.findOwnedById(taskId, userId);
-        return new ScheduledTaskView(taskId, request.templateId(), cron, updated.getStatus(),
-                targets.stream().sorted().toList(), updated.getCreatedAt(), updated.getUpdatedAt());
+        ThrowUtils.throwIf(updated == null, ErrorCode.SCHEDULED_TASK_NOT_FOUND);
+        return toView(updated, targets.stream().sorted().toList());
     }
 
     @Transactional
@@ -112,6 +114,7 @@ public class ScheduledTaskService {
         int updated = pause ? taskMapper.pause(taskId, userId) : taskMapper.resume(taskId, userId);
         ThrowUtils.throwIf(updated == 0, ErrorCode.TASK_STATE_TRANSITION_INVALID);
         ScheduledTaskEntity current = taskMapper.findOwnedById(taskId, userId);
+        ThrowUtils.throwIf(current == null, ErrorCode.SCHEDULED_TASK_NOT_FOUND);
         return toView(current, targetMapper.findTokenIdsByTask(taskId, userId));
     }
 
