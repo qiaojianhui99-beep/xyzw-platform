@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v1.0（草案，待审确认后按 §5 顺序落地） |
+| 文档版本 | v1.0（已确认按方案 A 执行；T0/T1 已落地） |
 | 编制日期 | 2026-12-17 |
 | 依据文档 | `01-REFACTOR-ARCHITECTURE.md`（含 D7）、`03-AUTH-DESIGN.md`、`05-PHASE3-BUSINESS-PLAN.md`、`05a-PHASE3-REVIEW-FIX-PLAN.md`；视觉基线承接原仓库 `design-system/xyzw-console/MASTER.md` v2 |
 | 前置状态 | Phase 0～3 及其复审整改 R1～R10 已全部合入 `main`；`user_storage` 已补齐 `DELETE /{key}` 与 `NEVER_SYNC` 拦截；`scripts/migration/` 已对齐原版真实键名 |
@@ -191,5 +191,6 @@ G4 通过标准：
 
 | 任务 | 日期 | 完成内容 | 踩坑 | 验收结果 |
 |---|---|---|---|---|
-| 准备项 | 2026-12-17 | 补齐 `DELETE /api/v1/user-storage/{key}`（支持可选 `If-Match` 乐观锁与 409 冲突返回）及 `NEVER_SYNC` 本机键拦截；对齐 `scripts/migration/` 原版真实键名（`gameTokens`、`task-templates`、`tokenGroups`、平铺设置键提取与 33 键映射表）；起草本计划文档 | 原版旧 UI 键 `tokenViewMode`/`tokenSortConfig` 命中 `token` 敏感子串拦截，Phase 4 统一改存于 `userPreferences` 避开敏感键规则 | 见分支验证结果 |
-| T0～T8 | — | 待确认后按顺序开始 | — | — |
+| 准备项 | 2026-12-17 | 补齐 `DELETE /api/v1/user-storage/{key}`（支持可选 `If-Match` 乐观锁与 409 冲突返回）及 `NEVER_SYNC` 本机键拦截；对齐 `scripts/migration/` 原版真实键名（`gameTokens`、`task-templates`、`tokenGroups`、平铺设置键提取与 33 键映射表）；起草本计划文档 | 原版旧 UI 键 `tokenViewMode`/`tokenSortConfig` 命中 `token` 敏感子串拦截，Phase 4 统一改存于 `userPreferences` 避开敏感键规则 | 已合入 `main@d0877e5` 并推送远端；后端 140/140、迁移脚本 3/3、前端四件套全绿 |
+| T0 + T1 | 2026-12-17 | 落地**方案 A 后端微信扫码会话全链路**：引入纯 Java `commons-compress` 1.28.0 实现 LZ4 Frame；编写 `HortorPayloadCodec`、`BonCodec`、`GameEnvelopeCodec` 并通过原版 JS 黄金样本逐字节对拍；实现 `WechatGameGateway` / `HttpWechatGameGateway`、`WechatQrRateLimiter`（20 次/小时/用户）、`WechatQrService` / `WechatQrController`（4 端点，Redis 临时会话经 `TokenCipher` 加密 `combUser`，确认后同事务写入 `game_tokens(platform=wechat)` + `game_roles` + `audit_logs(TOKEN_IMPORT)` 并立即销毁会话）；重新导出 `docs/api/openapi-v1.json`（38 path / 64 schema）并生成 `frontend/src/types/api.gen.ts` | 本机 IDE 在 8080 端口已有运行实例，导出 OpenAPI 改用临时隔离端口 `--server.port=18080` 获取完整最新契约后规整 `servers[0].url` | `.\mvnw.cmd clean verify -B -ntp` 22 类 147/147 全绿且 JAR 重打包成功（含 `WechatProtocolCodecTest` 4/4 与 `WechatQrApiIntegrationTest` 3/3）；`pnpm generate:api` 与前端四件套全绿 |
+| T2～T8 | — | 待开始（进入 React 前端主布局与业务页面开发） | — | — |

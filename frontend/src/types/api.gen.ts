@@ -16,7 +16,8 @@ export interface paths {
         /** 写入（If-Match: 裸整数版本；0 表示创建；冲突 409 + 最新版） */
         put: operations["put"];
         post?: never;
-        delete?: never;
+        /** 删除键值（可选 If-Match 乐观锁；冲突 409 + 最新版；不存在 404） */
+        delete: operations["delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -34,7 +35,7 @@ export interface paths {
         put: operations["update"];
         post?: never;
         /** 删除模板（被计划引用时 409） */
-        delete: operations["delete"];
+        delete: operations["delete_1"];
         options?: never;
         head?: never;
         patch?: never;
@@ -52,7 +53,7 @@ export interface paths {
         put: operations["update_1"];
         post?: never;
         /** 删除计划任务 */
-        delete: operations["delete_1"];
+        delete: operations["delete_2"];
         options?: never;
         head?: never;
         patch?: never;
@@ -70,7 +71,7 @@ export interface paths {
         put: operations["update_2"];
         post?: never;
         /** 删除角色 */
-        delete: operations["delete_2"];
+        delete: operations["delete_3"];
         options?: never;
         head?: never;
         patch?: never;
@@ -88,7 +89,7 @@ export interface paths {
         put: operations["update_3"];
         post?: never;
         /** 软删除（status=REVOKED） */
-        delete: operations["delete_3"];
+        delete: operations["delete_4"];
         options?: never;
         head?: never;
         patch?: never;
@@ -250,6 +251,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/game-tokens/wechat-qr/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 创建微信扫码会话并获取二维码（按用户限流） */
+        post: operations["create_3"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/game-tokens/wechat-qr/sessions/{sessionId}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 确认导入勾选的角色（后端换取凭据并 AES-GCM 加密入库） */
+        post: operations["confirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/game-tokens/import/preview": {
         parameters: {
             query?: never;
@@ -277,7 +312,7 @@ export interface paths {
         get?: never;
         put?: never;
         /** 确认导入：加密入库，重复指纹返回 TOKEN_DUPLICATE */
-        post: operations["confirm"];
+        post: operations["confirm_1"];
         delete?: never;
         options?: never;
         head?: never;
@@ -523,6 +558,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/game-tokens/wechat-qr/sessions/{sessionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 轮询扫码状态；扫码确认后返回可选游戏角色列表（不含凭据） */
+        get: operations["poll"];
+        put?: never;
+        post?: never;
+        /** 取消并销毁扫码会话 */
+        delete: operations["cancel_1"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/csrf": {
         parameters: {
             query?: never;
@@ -619,25 +672,25 @@ export interface components {
             object?: boolean;
             float?: boolean;
             number?: boolean;
-            /** @enum {string} */
-            nodeType?: "ARRAY" | "BINARY" | "BOOLEAN" | "MISSING" | "NULL" | "NUMBER" | "OBJECT" | "POJO" | "STRING";
-            floatingPointNumber?: boolean;
-            valueNode?: boolean;
-            container?: boolean;
-            missingNode?: boolean;
-            bigDecimal?: boolean;
-            bigInteger?: boolean;
-            integralNumber?: boolean;
+            binary?: boolean;
+            short?: boolean;
+            long?: boolean;
             boolean?: boolean;
             /** @deprecated */
             textual?: boolean;
             pojo?: boolean;
-            short?: boolean;
+            string?: boolean;
             double?: boolean;
             int?: boolean;
-            long?: boolean;
-            string?: boolean;
-            binary?: boolean;
+            missingNode?: boolean;
+            valueNode?: boolean;
+            container?: boolean;
+            floatingPointNumber?: boolean;
+            bigDecimal?: boolean;
+            integralNumber?: boolean;
+            /** @enum {string} */
+            nodeType?: "ARRAY" | "BINARY" | "BOOLEAN" | "MISSING" | "NULL" | "NUMBER" | "OBJECT" | "POJO" | "STRING";
+            bigInteger?: boolean;
             embeddedValue?: boolean;
         };
         UserStoragePutRequest: {
@@ -842,6 +895,50 @@ export interface components {
             accountName?: string;
             credential?: string;
         };
+        ApiResponseWechatQrSessionView: {
+            code?: string;
+            message?: string;
+            data?: components["schemas"]["WechatQrSessionView"];
+            requestId?: string;
+        };
+        WechatQrRoleView: {
+            roleId?: string;
+            /** Format: int64 */
+            serverId?: number;
+            /** Format: int64 */
+            serverNum?: number;
+            /** Format: int32 */
+            roleIndex?: number;
+            serverName?: string;
+            name?: string;
+            /** Format: int64 */
+            power?: number;
+        };
+        WechatQrSessionView: {
+            /** Format: uuid */
+            sessionId?: string;
+            status?: string;
+            qrImageDataUrl?: string;
+            /** Format: int64 */
+            expiresInSeconds?: number;
+            nickname?: string;
+            roles?: components["schemas"]["WechatQrRoleView"][];
+        };
+        Selection: {
+            roleId: string;
+            /** Format: int64 */
+            serverId?: number;
+            accountName: string;
+        };
+        WechatQrConfirmRequest: {
+            selections: components["schemas"]["Selection"][];
+        };
+        ApiResponseListTokenSummaryView: {
+            code?: string;
+            message?: string;
+            data?: components["schemas"]["TokenSummaryView"][];
+            requestId?: string;
+        };
         TokenImportEntry: {
             platform: string;
             accountName: string;
@@ -868,12 +965,6 @@ export interface components {
             /** Format: int32 */
             total?: number;
             items?: components["schemas"]["PreviewItem"][];
-        };
-        ApiResponseListTokenSummaryView: {
-            code?: string;
-            message?: string;
-            data?: components["schemas"]["TokenSummaryView"][];
-            requestId?: string;
         };
         TokenGroupCreateRequest: {
             name: string;
@@ -1095,6 +1186,30 @@ export interface operations {
             };
         };
     };
+    delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseUserStorageView"];
+                };
+            };
+        };
+    };
     update: {
         parameters: {
             query?: never;
@@ -1121,7 +1236,7 @@ export interface operations {
             };
         };
     };
-    delete: {
+    delete_1: {
         parameters: {
             query?: never;
             header?: never;
@@ -1169,7 +1284,7 @@ export interface operations {
             };
         };
     };
-    delete_1: {
+    delete_2: {
         parameters: {
             query?: never;
             header?: never;
@@ -1218,7 +1333,7 @@ export interface operations {
             };
         };
     };
-    delete_2: {
+    delete_3: {
         parameters: {
             query?: never;
             header?: never;
@@ -1267,7 +1382,7 @@ export interface operations {
             };
         };
     };
-    delete_3: {
+    delete_4: {
         parameters: {
             query?: never;
             header?: never;
@@ -1563,6 +1678,52 @@ export interface operations {
             };
         };
     };
+    create_3: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseWechatQrSessionView"];
+                };
+            };
+        };
+    };
+    confirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WechatQrConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseListTokenSummaryView"];
+                };
+            };
+        };
+    };
     preview: {
         parameters: {
             query?: never;
@@ -1587,7 +1748,7 @@ export interface operations {
             };
         };
     };
-    confirm: {
+    confirm_1: {
         parameters: {
             query?: never;
             header?: never;
@@ -1938,6 +2099,50 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseListTokenSummaryView"];
+                };
+            };
+        };
+    };
+    poll: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseWechatQrSessionView"];
+                };
+            };
+        };
+    };
+    cancel_1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseVoid"];
                 };
             };
         };
