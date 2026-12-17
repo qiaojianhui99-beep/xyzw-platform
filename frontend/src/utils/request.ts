@@ -32,6 +32,16 @@ export function apiErrorCode(error: unknown): string | null {
   return null
 }
 
+export function apiErrorMessage(error: unknown, fallback = '操作失败，请稍后重试'): string {
+  if (error instanceof AxiosError && error.response?.data && typeof error.response.data === 'object') {
+    const body = error.response.data as { message?: string; code?: string }
+    if (typeof body.message === 'string' && body.message.trim()) return body.message
+    if (typeof body.code === 'string' && body.code.trim()) return body.code
+  }
+  if (error instanceof Error && error.message) return error.message
+  return fallback
+}
+
 /** 跨页签广播：登录/刷新广播新 token，登出广播 logout；本页签不处理自己的消息。 */
 export const authBroadcast: BroadcastChannel | null =
   typeof BroadcastChannel === 'undefined'

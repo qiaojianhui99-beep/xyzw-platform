@@ -5,6 +5,7 @@ import type { components } from '../types/api.gen'
 export type RegisterPayload = components['schemas']['RegisterRequest']
 export type RegisterResult = components['schemas']['RegisterResult']
 export type LoginPayload = components['schemas']['LoginRequest']
+export type PasswordChangePayload = components['schemas']['PasswordChangeRequest']
 
 export interface LoginResult {
   accessToken: string
@@ -45,4 +46,6 @@ export const authApi = {
     await http.post('/auth/logout')
   },
   me: async (): Promise<MeResult> => unwrap<MeResult>(await http.get('/users/me')),
+  changePassword: async (payload: PasswordChangePayload): Promise<LoginResult> =>
+    unwrap<LoginResult>(await http.post('/users/me/password', payload)),
 }
