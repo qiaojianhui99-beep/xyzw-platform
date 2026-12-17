@@ -4,6 +4,7 @@ import com.xyzw.helper.common.ErrorCode;
 import com.xyzw.helper.exception.BusinessException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -15,6 +16,11 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.net.http.HttpClient;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.Charset;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -64,35 +70,59 @@ public class HttpWechatGameGateway implements WechatGameGateway {
 
     private final RestClient restClient;
     private final ObjectMapper objectMapper;
+    private final String weixinBase;
+    private final String hortorCombBase;
+    private final String hortorGameBase;
 
+    @Autowired
     public HttpWechatGameGateway(ObjectMapper objectMapper) {
+        this(objectMapper, buildRestClient(), WEIXIN_BASE, HORTOR_COMB_BASE, HORTOR_GAME_BASE);
+    }
+
+    HttpWechatGameGateway(ObjectMapper objectMapper, RestClient restClient,
+                          String weixinBase, String hortorCombBase, String hortorGameBase) {
         this.objectMapper = objectMapper;
+        this.restClient = restClient;
+        this.weixinBase = weixinBase;
+        this.hortorCombBase = hortorCombBase;
+        this.hortorGameBase = hortorGameBase;
+    }
+
+    /**
+     * Spring Framework 7.1 的 JdkClientHttpRequestFactory 默认 enableCompression(true)，
+     * 会追加两条独立的 Accept-Encoding（gzip、deflate）；微信 qrconnect 在该请求头下
+     * 返回的压缩体与 Spring 解压方式不匹配，读响应时抛 ZipException。
+     * 上游为普通 HTML/图片/二进制接口，统一关闭自动压缩协商，按 identity 读取。
+     */
+    static RestClient buildRestClient() {
         HttpClient jdkClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(5))
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .build();
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(jdkClient);
         factory.setReadTimeout(Duration.ofSeconds(15));
-        this.restClient = RestClient.builder().requestFactory(factory).build();
+        factory.enableCompression(false);
+        return RestClient.builder().requestFactory(factory).build();
     }
 
     @Override
     public QrFetchResult fetchQrCode() {
         try {
-            String html = restClient.get()
-                    .uri(WEIXIN_BASE + WEIXIN_QR_PATH)
+            ResponseEntity<byte[]> htmlResp = restClient.get()
+                    .uri(weixinBase + WEIXIN_QR_PATH)
                     .header(HttpHeaders.USER_AGENT, WEIXIN_UA)
-                    .header(HttpHeaders.REFERER, WEIXIN_BASE + "/")
+                    .header(HttpHeaders.REFERER, weixinBase + "/")
                     .header(HttpHeaders.ACCEPT, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                     .retrieve()
-                    .body(String.class);
+                    .toEntity(byte[].class);
+            String html = decodeBody(htmlResp.getBody(), htmlResp.getHeaders().getContentType());
             String qrUrl = extractQrUrl(html);
             String wxUuid = extractUuid(qrUrl);
 
             ResponseEntity<byte[]> imageResp = restClient.get()
                     .uri(qrUrl)
                     .header(HttpHeaders.USER_AGENT, WEIXIN_UA)
-                    .header(HttpHeaders.REFERER, WEIXIN_BASE + "/")
+                    .header(HttpHeaders.REFERER, weixinBase + "/")
                     .retrieve()
                     .toEntity(byte[].class);
             byte[] imgBytes = imageResp.getBody();
@@ -114,14 +144,15 @@ public class HttpWechatGameGateway implements WechatGameGateway {
     @Override
     public QrPollResult pollQrStatus(String wxUuid) {
         try {
-            String url = WEIXIN_BASE + "/connect/l/qrconnect?uuid=" + wxUuid + "&f=url&_=" + System.currentTimeMillis();
-            String body = restClient.get()
+            String url = weixinBase + "/connect/l/qrconnect?uuid=" + wxUuid + "&f=url&_=" + System.currentTimeMillis();
+            ResponseEntity<byte[]> pollResp = restClient.get()
                     .uri(url)
                     .header(HttpHeaders.USER_AGENT, WEIXIN_UA)
-                    .header(HttpHeaders.REFERER, WEIXIN_BASE + "/")
+                    .header(HttpHeaders.REFERER, weixinBase + "/")
                     .header(HttpHeaders.ACCEPT, "*/*")
                     .retrieve()
-                    .body(String.class);
+                    .toEntity(byte[].class);
+            String body = decodeBody(pollResp.getBody(), pollResp.getHeaders().getContentType());
             return parsePollResponse(body);
         } catch (RestClientException e) {
             log.warn("Failed to poll WeChat QR status: {}", e.getClass().getSimpleName());
@@ -149,7 +180,7 @@ public class HttpWechatGameGateway implements WechatGameGateway {
             payload.put("signPrint", "E6:F7:FE:A9:EC:8E:24:D0:4F:2A:32:50:28:78:E1:C5:5E:70:81:13");
 
             String encoded = HortorPayloadCodec.encode(objectMapper.writeValueAsString(payload));
-            String url = HORTOR_COMB_BASE + "/comb-login-server/api/v1/login"
+            String url = hortorCombBase + "/comb-login-server/api/v1/login"
                     + "?gameId=xyzwapp"
                     + "&timestamp=" + System.currentTimeMillis()
                     + "&version=android-4.2.1-cn-release"
@@ -158,18 +189,19 @@ public class HttpWechatGameGateway implements WechatGameGateway {
                     + "&deviceUniqueId=DID-0e782e88-2f3b-4f5b-9020-47f5e5a5a026"
                     + "&packageName=com.hortorgames.xyzw";
 
-            String respText = restClient.post()
+            ResponseEntity<byte[]> loginResp = restClient.post()
                     .uri(url)
                     .header(HttpHeaders.USER_AGENT, HORTOR_UA)
                     .header(HttpHeaders.ACCEPT, "*/*")
-                    .header(HttpHeaders.ORIGIN, WEIXIN_BASE)
-                    .header(HttpHeaders.REFERER, WEIXIN_BASE + "/")
+                    .header(HttpHeaders.ORIGIN, weixinBase)
+                    .header(HttpHeaders.REFERER, weixinBase + "/")
                     .contentType(MediaType.parseMediaType("text/plain; charset=utf-8"))
                     .body(encoded)
                     .retrieve()
-                    .body(String.class);
+                    .toEntity(byte[].class);
 
-            JsonNode root = objectMapper.readTree(respText);
+            JsonNode root = objectMapper.readTree(
+                    decodeBody(loginResp.getBody(), loginResp.getHeaders().getContentType()));
             JsonNode meta = root.get("meta");
             if (meta == null || meta.path("errCode").asInt(-1) != 0) {
                 throw new BusinessException(ErrorCode.WECHAT_QR_UPSTREAM_FAILED, "游戏平台微信登录失败");
@@ -191,7 +223,7 @@ public class HttpWechatGameGateway implements WechatGameGateway {
     public List<WechatGameRole> fetchServerRoles(byte[] lxLoginBin) {
         try {
             byte[] respBytes = restClient.post()
-                    .uri(HORTOR_GAME_BASE + "/login/serverlist?_seq=3")
+                    .uri(hortorGameBase + "/login/serverlist?_seq=3")
                     .contentType(MediaType.APPLICATION_OCTET_STREAM)
                     .body(lxLoginBin)
                     .retrieve()
@@ -213,7 +245,7 @@ public class HttpWechatGameGateway implements WechatGameGateway {
     public Map<String, Object> exchangeRoleAuth(byte[] lxRoleBin) {
         try {
             byte[] respBytes = restClient.post()
-                    .uri(HORTOR_GAME_BASE + "/login/authuser?_seq=1")
+                    .uri(hortorGameBase + "/login/authuser?_seq=1")
                     .contentType(MediaType.APPLICATION_OCTET_STREAM)
                     .body(lxRoleBin)
                     .retrieve()
@@ -227,6 +259,30 @@ public class HttpWechatGameGateway implements WechatGameGateway {
         } catch (RuntimeException e) {
             log.warn("Failed to exchange role authuser token: {}", e.getClass().getSimpleName());
             throw new BusinessException(ErrorCode.WECHAT_QR_UPSTREAM_FAILED, "换取游戏角色凭据失败");
+        }
+    }
+
+    /**
+     * 上游文本响应解码：优先使用响应头 charset；未声明时按 UTF-8 严格解码，
+     * 非法 UTF-8 再回退 GB18030。微信轮询响应头常为 text/html 且不带 charset，
+     * 若直接交给 RestClient 的 StringHttpMessageConverter 会按 ISO-8859-1 解码，导致中文昵称乱码。
+     */
+    static String decodeBody(byte[] body, MediaType contentType) {
+        if (body == null || body.length == 0) {
+            return "";
+        }
+        Charset charset = contentType != null ? contentType.getCharset() : null;
+        if (charset != null) {
+            return new String(body, charset);
+        }
+        try {
+            return StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(body))
+                    .toString();
+        } catch (CharacterCodingException e) {
+            return new String(body, Charset.forName("GB18030"));
         }
     }
 

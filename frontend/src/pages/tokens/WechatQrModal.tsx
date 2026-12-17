@@ -121,6 +121,8 @@ function WechatQrSessionModalContent({
       try {
         const next = await gameTokensApi.pollWechatQrSession(id)
         if (stopped) return
+        // 成功后清除上一次轮询的超时/瞬时错误，避免成功界面残留红色错误条
+        setErrorText(null)
         setSession(next)
         if (next.status === 'CONFIRMED') {
           const roles = next.roles ?? []
@@ -128,7 +130,15 @@ function WechatQrSessionModalContent({
         }
       } catch (error) {
         if (!stopped) {
-          setErrorText(apiErrorMessage(error, '查询扫码状态失败'))
+          const axiosCode = (error as { code?: string } | null)?.code
+          const timedOut =
+            axiosCode === 'ECONNABORTED'
+            || (error instanceof Error && error.message.includes('timeout'))
+          setErrorText(
+            timedOut
+              ? '查询扫码状态超时，正在自动重试…'
+              : apiErrorMessage(error, '查询扫码状态失败'),
+          )
         }
       } finally {
         inFlight = false

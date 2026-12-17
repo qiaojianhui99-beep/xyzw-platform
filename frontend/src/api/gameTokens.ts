@@ -31,12 +31,17 @@ export const gameTokensApi = {
     unwrap<TokenReveal>(await http.post(`/game-tokens/${encodeURIComponent(id)}/reveal`)),
 
   // 微信扫码（方案 A 唯一获取入口）
+  // poll 在扫码确认后需同步调用 Hortor 登录与角色列表拉取，confirm 需逐角色换取凭据，单独放宽超时
   createWechatQrSession: async (): Promise<WechatQrSession> =>
-    unwrap<WechatQrSession>(await http.post('/game-tokens/wechat-qr/sessions')),
+    unwrap<WechatQrSession>(
+      await http.post('/game-tokens/wechat-qr/sessions', undefined, { timeout: 30_000 }),
+    ),
 
   pollWechatQrSession: async (sessionId: string): Promise<WechatQrSession> =>
     unwrap<WechatQrSession>(
-      await http.get(`/game-tokens/wechat-qr/sessions/${encodeURIComponent(sessionId)}`),
+      await http.get(`/game-tokens/wechat-qr/sessions/${encodeURIComponent(sessionId)}`, {
+        timeout: 60_000,
+      }),
     ),
 
   confirmWechatQrSession: async (
@@ -47,6 +52,7 @@ export const gameTokensApi = {
       await http.post(
         `/game-tokens/wechat-qr/sessions/${encodeURIComponent(sessionId)}/confirm`,
         payload,
+        { timeout: 60_000 },
       ),
     ),
 
