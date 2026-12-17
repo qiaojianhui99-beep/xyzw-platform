@@ -34,6 +34,7 @@ async function startFakeBackend() {
   const state = {
     tokens: new Map(),
     tokenByCredential: new Map(),
+    groups: new Map(),
     templates: [],
     tasks: new Map(),
     storage: new Map(),
@@ -84,6 +85,30 @@ async function startFakeBackend() {
         id: match[1], platform: token.platform, accountName: token.accountName,
         credential: token.credential,
       }));
+    }
+    if (req.method === 'GET' && url.pathname === '/api/v1/game-tokens/groups') {
+      return send(res, 200, ok([...state.groups.values()]));
+    }
+    if (req.method === 'POST' && url.pathname === '/api/v1/game-tokens/groups') {
+      const existing = [...state.groups.values()].find((g) => g.name === body.name);
+      if (existing) {
+        return send(res, 409, fail('TOKEN_GROUP_NAME_TAKEN'));
+      }
+      const id = randomUUID();
+      const group = { id, name: body.name, tokenIds: [] };
+      state.groups.set(id, group);
+      return send(res, 200, ok(group));
+    }
+    match = url.pathname.match(/^\/api\/v1\/game-tokens\/groups\/([^/]+)\/members$/);
+    if (req.method === 'POST' && match) {
+      const group = state.groups.get(match[1]);
+      if (!group) {
+        return send(res, 404, fail('TOKEN_GROUP_NOT_FOUND'));
+      }
+      if (!group.tokenIds.includes(body.tokenId)) {
+        group.tokenIds.push(body.tokenId);
+      }
+      return send(res, 200, ok(null));
     }
     if (req.method === 'GET' && url.pathname === '/api/v1/task-templates') {
       return send(res, 200, ok(state.templates));
@@ -238,6 +263,90 @@ test('declining confirmation performs no confirm or other mutating calls', async
     assert.equal(backend.state.requests.some((request) => request.method !== 'GET'
       && request.path !== '/api/v1/game-tokens/import/preview'), false);
     assert.equal(await fs.readFile(reportPath, 'utf8').then((text) => text.includes('token-secret-aaa')), false);
+  } finally {
+    await backend.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('normalizes original xyzw-helper flat localStorage export (gameTokens, task-templates, tokenGroups, NEVER_SYNC)', async () => {
+  const backend = await startFakeBackend();
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'xyzw-migration-legacy-'));
+  const reportPath = path.join(dir, 'report.json');
+  const legacyExport = {
+    localStorage: {
+      gameTokens: JSON.stringify([
+        { id: 'legacy-1', name: '主力微信号', token: 'wx-raw-credential-999' },
+      ]),
+      'task-templates': JSON.stringify([
+        { id: 'tpl-1', name: '每日签到', kind: 'signIn', config: { retry: 1 } },
+      ]),
+      scheduledTasks: JSON.stringify([
+        {
+          id: 'st-1', name: '早八日常', cronExpr: '0 0 8 * * *',
+          selectedTokens: ['legacy-1'], selectedTasks: ['signIn'], enabled: true,
+        },
+      ]),
+      tokenGroups: JSON.stringify([
+        { id: 'grp-1', name: '主号组', color: '#1677ff', tokenIds: ['legacy-1'] },
+      ]),
+      theme: '"dark"',
+      batchSettings: JSON.stringify({ maxActive: 2 }),
+      activeConnections: '{}',
+      bin_data_abc: 'deadbeef',
+      'daily-settings:role1': '{"a":1}',
+      apiKey: 'secret-legacy-api-key',
+      userToken: 'secret-legacy-user-token',
+      registeredUsers: '[{"u":"a","p":"secret-legacy-pass"}]',
+    },
+  };
+  try {
+    const { report, reportText } = await runMigration({
+      snapshot: legacyExport,
+      baseUrl: backend.baseUrl,
+      accessToken: 'test-access-token',
+      confirm: async () => true,
+      verifySamples: 1,
+      reportPath,
+    });
+
+    assert.equal(report.counts.tokens.imported, 1);
+    assert.equal(report.counts.tokenGroups.created, 1);
+    assert.equal(report.counts.templates.created, 1);
+    assert.equal(report.counts.scheduledTasks.migrated, 1);
+    assert.equal(report.counts.userStorage.migrated, 2);
+    assert.equal(report.counts.userStorage.skipped, 6);
+    assert.equal(report.counts.userStorage.failed, 0);
+
+    // 默认平台统一为 wechat
+    const [importedToken] = [...backend.state.tokens.values()];
+    assert.equal(importedToken.platform, 'wechat');
+
+    // 分组已创建且成员映射到新的 token UUID
+    const [newTokenId] = [...backend.state.tokens.keys()];
+    const [group] = [...backend.state.groups.values()];
+    assert.equal(group.name, '主号组');
+    assert.deepEqual(group.tokenIds, [newTokenId]);
+
+    // 仅业务设置键上传，NEVER_SYNC 与敏感键未发请求
+    assert.equal(backend.state.storage.get('theme'), 'dark');
+    assert.deepEqual(backend.state.storage.get('batchSettings'), { maxActive: 2 });
+    assert.equal(backend.state.storage.has('activeConnections'), false);
+    assert.equal(backend.state.storage.has('bin_data_abc'), false);
+    assert.equal(backend.state.storage.has('apiKey'), false);
+    assert.equal(backend.state.storage.has('userToken'), false);
+    assert.equal(backend.state.storage.has('registeredUsers'), false);
+
+    // 密钥扫描零泄露
+    assert.equal(report.secretScan.leaks, 0);
+    for (const secret of [
+      'wx-raw-credential-999',
+      'secret-legacy-api-key',
+      'secret-legacy-user-token',
+      'secret-legacy-pass',
+    ]) {
+      assert.equal(reportText.includes(secret), false, `report must not contain ${secret}`);
+    }
   } finally {
     await backend.close();
     await fs.rm(dir, { recursive: true, force: true });

@@ -29,10 +29,14 @@
 }
 ```
 
-兼容原始导出：顶层也可提供 `localStorage`（JSON 字符串或对象）与 `indexedDB`（数组或 `{records: []}`），
-识别键名：`tokens`/`xyzw_tokens`/`tokenData`、`templates`/`taskTemplates`、
-`scheduledTasks`/`scheduled_tasks`/`xyzw_scheduled_tasks`、
-`userStorage`/`user_storage`/`xyzw_storage`、`logs`/`taskLogs`。
+兼容原始 `xyzw-helper` 导出：顶层可提供 `localStorage`（支持原版 `storage.snapshot()` 平铺键值对）与 `indexedDB`（数组或 `{records: []}`），
+优先识别原版真实键名：
+- Token：`gameTokens`（兼容 `tokens`/`xyzw_tokens`/`tokenData`）
+- 模板：`task-templates`（兼容 `templates`/`taskTemplates`）
+- 计划任务：`scheduledTasks`（兼容 `scheduled_tasks`/`xyzw_scheduled_tasks`）
+- Token 分组：`tokenGroups`
+- 用户设置：显式 `userStorage`/`user_storage`/`xyzw_storage`，或当上述键不存在时自动提取 `localStorage` 顶层平铺设置键（自动跳过敏感键与 `NEVER_SYNC` 本机键）
+- 日志：`logs`/`taskLogs`
 
 ## 字段映射与清洗
 
@@ -40,16 +44,30 @@
 |---|---|---|
 | `TokenData.token` | `POST /game-tokens/import/confirm` 的 `credential` | 必填；长度 1~2048；仅内存与请求体，不上报 `server/wsUrl/remark/importMethod/sourceUrl/upgraded*` |
 | `TokenData.name` | `accountName` | trim 后必填，≤128；为空跳过 `missing_name` |
-| `TokenData.platform`（新增可选） | `platform` | trim，缺省 `legacy`，≤32；超长跳过 |
-| `TokenData.id` | 迁移对账 `oldId` | 用于映射 `selectedTokens` |
+| `TokenData.platform`（新增可选） | `platform` | trim，缺省 `wechat`（对齐 D7），≤32；超长跳过 |
+| `TokenData.id` | 迁移对账 `oldId` | 用于映射 `selectedTokens` 与 `tokenGroups.tokenIds` |
+| `tokenGroups` | `POST /game-tokens/groups` + `/members` | 按 `name`（≤64）创建或复用分组，并将已导入的 `tokenIds` 映射为新 UUID 绑定成员 |
 | `template.name/kind/config` | `POST /task-templates` | name ≤128、kind ≤32，重复 `(name,kind)` 跳过并复用已有 id |
 | `scheduledTasks.cronExpr`（兼容 `cron_expression`） | `scheduled_tasks.cron` | 必填，trim；合法性由后端校验，失败计入 failed |
 | `scheduledTasks.selectedTokens[]` | `targetTokenIds[]` | 逐一映射到本次导入的新 token id；任一未映射则整条跳过 `unmapped_target` |
 | `scheduledTasks.selectedTasks[]` | 拆分计划任务 | 每个任务类型生成一条新计划；按 kind 复用已有模板或自动创建 `legacy:<kind>` |
 | `enabled: false` | `POST /scheduled-tasks/{id}/pause` | 创建后置为 PAUSED |
-| `userStorage.key` | `PUT /user-storage/{key}` | 格式 `[A-Za-z0-9_.:-]{1,128}`；含 `token/password/secret/credential` 子串直接跳过 `sensitive_key` |
+| `userStorage.key` | `PUT /user-storage/{key}` | 格式 `[A-Za-z0-9_.:-]{1,128}`；含 `token/password/secret/credential` 或 `apiKey/registeredUsers/user/userId` 跳过 `sensitive_key`；原版 `NEVER_SYNC` 本机键跳过 `local_only_key` |
 | `userStorage.value` | `value` | 字符串先尝试 `JSON.parse`，失败按 JSON 字符串迁移；以 `If-Match: 0` 创建，409 记 `already_exists` |
 | `logs` | 不迁移 | 目标 `task_logs` 必须挂在 Run 下；报告仅记录 old/skipped 数量与原因 `not_migrated_requires_run_context` |
+
+### 原版 33 个 `localStorage` 键映射清单（对照 `xyzw-helper/architecture.contract.json`）
+
+| 分类 | 旧键名 | 处理策略 |
+|---|---|---|
+| **结构化领域迁入专用表** | `gameTokens` | 迁入 `game_tokens`（AES-256-GCM 加密） |
+| | `tokenGroups` | 迁入 `token_groups` + `token_group_members` |
+| | `task-templates` | 迁入 `task_templates` |
+| | `scheduledTasks` | 拆分为 `scheduled_tasks` + `scheduled_task_targets` |
+| | `gameRoles` | 由 Phase 4 扫码重新拉取或按需在角色页维护（不入 `user_storage`） |
+| **敏感 / 旧鉴权键（禁止上云）** | `token`、`userToken`、`apiKey`、`registeredUsers`、`user`、`userId`（及含 `token` 子串的旧 UI 键 `tokenViewMode`、`tokenSortConfig`） | 本地跳过 `sensitive_key`，值纳入密钥扫描零泄露集合；Phase 4 前端 UI 偏好统一改存于 `userPreferences`（避开敏感子串规则） |
+| **本机进程 / 运行时键（`NEVER_SYNC`）** | `activeConnections`、`bin_file_list`、`current_bin_id`、`selectedTokenId`、`selectedRole`、`selectedRoleInfo`、`test`、`xyzw_chat_msg_list`、`bin_data_*`、`ws_connection_*`、`daily-settings:*`、`multi-game:*`、`__storageLastWriteAt` | 本地跳过 `local_only_key`（后端 `UserStorageService` 同步拒绝） |
+| **业务偏好与展示配置（迁入 `user_storage`）** | `batchSettings`、`theme`、`userPreferences`、`changelogs`、`last_read_changelog_version`、`changelog_subscribed`、`club_battle_records_style`、`club_month_battle_records_style`、`club_warrank_style`、`peach_battle_records_style`、`peach_info_style`、`ws_debug_level`、`ws_debug_verbose` | 经 `PUT /api/v1/user-storage/{key}`（`If-Match: 0`）迁入用户云存储 |
 
 ## 执行
 

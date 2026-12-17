@@ -4,7 +4,29 @@ import { normalizeSnapshot } from './normalize.mjs';
 const MAX_BATCH = 100;
 const MAX_VERIFY_SAMPLES = 3;
 const SENSITIVE_SUBSTRINGS = ['token', 'password', 'secret', 'credential'];
+const LEGACY_SENSITIVE_EXACT = new Set(['apiKey', 'registeredUsers', 'user', 'userId']);
+const LOCAL_ONLY_EXACT = new Set([
+  'activeConnections',
+  'xyzw_chat_msg_list',
+  'test',
+  '__storageLastWriteAt',
+  'bin_file_list',
+  'current_bin_id',
+  'selectedRole',
+  'selectedRoleInfo',
+]);
+const LOCAL_ONLY_PREFIXES = ['bin_data_', 'ws_connection_', 'daily-settings:', 'multi-game:'];
 const STORAGE_KEY_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/;
+
+function isSensitiveStorageKey(key) {
+  return LEGACY_SENSITIVE_EXACT.has(key)
+    || SENSITIVE_SUBSTRINGS.some((part) => key.toLowerCase().includes(part));
+}
+
+function isLocalOnlyStorageKey(key) {
+  return LOCAL_ONLY_EXACT.has(key)
+    || LOCAL_ONLY_PREFIXES.some((prefix) => key.startsWith(prefix));
+}
 
 export function maskCredential(credential) {
   if (credential.length <= 6) {
@@ -82,7 +104,7 @@ export async function runMigration(options) {
     const credential = typeof item.token === 'string' ? item.token : '';
     const name = typeof item.name === 'string' ? item.name.trim() : '';
     const platform = typeof item.platform === 'string' && item.platform.trim()
-      ? item.platform.trim() : 'legacy';
+      ? item.platform.trim() : 'wechat';
     if (credential) {
       secretValues.add(credential);
     }
@@ -204,6 +226,73 @@ export async function runMigration(options) {
           maskedHint: entry.maskedHint,
         });
       });
+    }
+  }
+
+  // ---------- token groups ----------
+  const groupEntries = [];
+  const groupIdByName = new Map();
+  if (cancelled) {
+    (normalized.tokenGroups ?? []).forEach((raw, index) => {
+      const oldId = typeof raw?.id === 'string' && raw.id ? raw.id : `legacy-group-${index}`;
+      groupEntries.push({ oldId, outcome: 'skipped', reason: 'not_confirmed' });
+    });
+  } else if ((normalized.tokenGroups ?? []).length > 0) {
+    const existingGroupsRes = await api('GET', '/api/v1/game-tokens/groups');
+    if (existingGroupsRes.status === 200 && Array.isArray(existingGroupsRes.json?.data)) {
+      for (const group of existingGroupsRes.json.data) {
+        if (group && typeof group.id === 'string' && typeof group.name === 'string') {
+          groupIdByName.set(group.name, group.id);
+        }
+      }
+    }
+    for (const [index, raw] of normalized.tokenGroups.entries()) {
+      const group = raw && typeof raw === 'object' ? raw : {};
+      const oldId = typeof group.id === 'string' && group.id ? group.id : `legacy-group-${index}`;
+      const name = typeof group.name === 'string' ? group.name.trim() : '';
+      if (!name || name.length > 64) {
+        groupEntries.push({ oldId, outcome: 'skipped', reason: !name ? 'missing_name' : 'name_too_long' });
+        continue;
+      }
+      let newGroupId = groupIdByName.get(name);
+      let createdNow = false;
+      if (!newGroupId) {
+        const createRes = await api('POST', '/api/v1/game-tokens/groups', { body: { name } });
+        if (createRes.status === 200 && typeof createRes.json?.data?.id === 'string') {
+          newGroupId = createRes.json.data.id;
+          groupIdByName.set(name, newGroupId);
+          createdNow = true;
+        } else {
+          groupEntries.push({ oldId, outcome: 'failed', reason: apiErrorCode(createRes) });
+          continue;
+        }
+      }
+      const rawMemberIds = Array.isArray(group.tokenIds) ? group.tokenIds : [];
+      let membersAdded = 0;
+      let memberFailure = null;
+      for (const oldTokenId of new Set(rawMemberIds.map((id) => String(id)))) {
+        const mappedTokenId = tokenIdByOldId.get(oldTokenId);
+        if (!mappedTokenId) {
+          continue;
+        }
+        const addRes = await api('POST', `/api/v1/game-tokens/groups/${encodeURIComponent(newGroupId)}/members`, {
+          body: { tokenId: mappedTokenId },
+        });
+        if (addRes.status !== 200) {
+          memberFailure = apiErrorCode(addRes);
+          break;
+        }
+        membersAdded += 1;
+      }
+      if (memberFailure) {
+        groupEntries.push({ oldId, newId: newGroupId, outcome: 'failed', reason: memberFailure, membersAdded });
+      } else {
+        groupEntries.push({
+          oldId, newId: newGroupId, outcome: createdNow ? 'created' : 'skipped',
+          ...(createdNow ? {} : { reason: 'already_exists' }),
+          membersAdded,
+        });
+      }
     }
   }
 
@@ -383,8 +472,15 @@ export async function runMigration(options) {
         });
         continue;
       }
-      if (SENSITIVE_SUBSTRINGS.some((part) => key.toLowerCase().includes(part))) {
+      if (isSensitiveStorageKey(key)) {
+        if (typeof entry.value === 'string' && entry.value.length > 0) {
+          secretValues.add(entry.value);
+        }
         storageEntries.push({ key, outcome: 'skipped', reason: 'sensitive_key' });
+        continue;
+      }
+      if (isLocalOnlyStorageKey(key)) {
+        storageEntries.push({ key, outcome: 'skipped', reason: 'local_only_key' });
         continue;
       }
       if (entry.value === undefined || entry.value === null) {
@@ -447,6 +543,14 @@ export async function runMigration(options) {
   };
   requireReconciled('tokens', tokenCounts.old,
     tokenCounts.imported + tokenCounts.duplicate + tokenCounts.skipped + tokenCounts.failed);
+  const groupCounts = {
+    old: (normalized.tokenGroups ?? []).length,
+    created: countOutcome(groupEntries, 'created'),
+    skipped: countOutcome(groupEntries, 'skipped'),
+    failed: countOutcome(groupEntries, 'failed'),
+  };
+  requireReconciled('tokenGroups', groupCounts.old,
+    groupCounts.created + groupCounts.skipped + groupCounts.failed);
   const templateCounts = {
     old: normalized.templates.length,
     created: countOutcome(templateEntries, 'created'),
@@ -479,6 +583,7 @@ export async function runMigration(options) {
     cancelled,
     counts: {
       tokens: tokenCounts,
+      tokenGroups: groupCounts,
       templates: templateCounts,
       scheduledTasks: scheduledCounts,
       userStorage: storageCounts,
@@ -492,6 +597,7 @@ export async function runMigration(options) {
     verification,
     entries: {
       tokens: tokenEntries,
+      tokenGroups: groupEntries,
       templates: templateEntries,
       scheduledTasks: scheduledEntries,
       userStorage: storageEntries,
