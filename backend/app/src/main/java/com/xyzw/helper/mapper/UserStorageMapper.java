@@ -2,6 +2,7 @@ package com.xyzw.helper.mapper;
 
 import com.mybatisflex.core.BaseMapper;
 import com.xyzw.helper.model.entity.UserStorageEntity;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -40,4 +41,11 @@ public interface UserStorageMapper extends BaseMapper<UserStorageEntity> {
     int updateConditional(@Param("userId") UUID userId, @Param("key") String key,
                           @Param("expectedVersion") long expectedVersion,
                           @Param("value") String value);
+
+    @Delete("DELETE FROM user_storage WHERE user_id = #{userId} AND key = #{key}")
+    int deleteOwned(@Param("userId") UUID userId, @Param("key") String key);
+
+    @Delete("DELETE FROM user_storage WHERE user_id = #{userId} AND key = #{key} AND version = #{expectedVersion}")
+    int deleteConditional(@Param("userId") UUID userId, @Param("key") String key,
+                          @Param("expectedVersion") long expectedVersion);
 }

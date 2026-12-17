@@ -33,6 +33,7 @@ import java.util.concurrent.TimeUnit;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -215,6 +216,77 @@ class UserStorageIntegrationTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("STORAGE_VERSION_CONFLICT"))
                 .andExpect(jsonPath("$.data.version").value(1));
+    }
+
+    @Test
+    void deleteSupportsUnconditionalAndOptimisticLockAndIsolatesUsers() throws Exception {
+        UserEntity alice = createUser("alice");
+        UserEntity bob = createUser("bob");
+        String aliceBearer = bearer(alice);
+        String bobBearer = bearer(bob);
+        String path = "/api/v1/user-storage/prefs";
+
+        // 不存在的键删除返回 404；敏感键删除返回 422
+        mvc.perform(delete(path).header(AUTH, aliceBearer))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("STORAGE_NOT_FOUND"));
+        mvc.perform(delete("/api/v1/user-storage/my-token").header(AUTH, aliceBearer))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("STORAGE_SENSITIVE_KEY"));
+
+        // 创建 v1 并更新至 v2
+        mvc.perform(put(path).header(AUTH, aliceBearer).header("If-Match", "0")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"value\":{\"v\":1}}"))
+                .andExpect(status().isOk());
+        mvc.perform(put(path).header(AUTH, aliceBearer).header("If-Match", "1")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"value\":{\"v\":2}}"))
+                .andExpect(status().isOk());
+
+        // 跨用户隔离：bob 删除 alice 的键返回 404 且不影响 alice 数据
+        mvc.perform(delete(path).header(AUTH, bobBearer))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("STORAGE_NOT_FOUND"));
+
+        // 乐观锁删除：If-Match: 0 非法（422）；过旧版本 If-Match: 1 返回 409 + 服务端最新 v2
+        mvc.perform(delete(path).header(AUTH, aliceBearer).header("If-Match", "0"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        mvc.perform(delete(path).header(AUTH, aliceBearer).header("If-Match", "1"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("STORAGE_VERSION_CONFLICT"))
+                .andExpect(jsonPath("$.data.version").value(2))
+                .andExpect(jsonPath("$.data.value.v").value(2));
+
+        // 匹配版本 If-Match: 2 删除成功
+        mvc.perform(delete(path).header(AUTH, aliceBearer).header("If-Match", "2"))
+                .andExpect(status().isOk());
+        mvc.perform(get(path).header(AUTH, aliceBearer))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("STORAGE_NOT_FOUND"));
+
+        // 重新创建后无条件删除（不带 If-Match）成功，再次删除 404
+        mvc.perform(put(path).header(AUTH, aliceBearer).header("If-Match", "0")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"value\":{\"v\":3}}"))
+                .andExpect(status().isOk());
+        mvc.perform(delete(path).header(AUTH, aliceBearer))
+                .andExpect(status().isOk());
+        mvc.perform(delete(path).header(AUTH, aliceBearer))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("STORAGE_NOT_FOUND"));
+    }
+
+    @Test
+    void localOnlyProcessKeysAreRejectedWith422() throws Exception {
+        UserEntity alice = createUser("alice");
+        String bearer = bearer(alice);
+        for (String key : List.of("activeConnections", "bin_data_abc", "ws_connection_1",
+                "xyzw_chat_msg_list", "test", "daily-settings:role1", "__storageLastWriteAt", "multi-game:s1")) {
+            mvc.perform(put("/api/v1/user-storage/" + key).header(AUTH, bearer).header("If-Match", "0")
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"value\":{\"a\":1}}"))
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        }
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM user_storage", Integer.class));
     }
 
     @Test

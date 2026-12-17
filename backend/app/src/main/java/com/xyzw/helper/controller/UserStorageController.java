@@ -15,6 +15,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -69,6 +70,24 @@ public class UserStorageController {
             return ResponseEntity.status(ErrorCode.STORAGE_VERSION_CONFLICT.getHttpStatus()).body(conflict);
         }
         return ResponseEntity.ok(ApiResponse.ok(result.view()));
+    }
+
+    @DeleteMapping("/{key}")
+    @Operation(summary = "删除键值（可选 If-Match 乐观锁；冲突 409 + 最新版；不存在 404）")
+    public ResponseEntity<ApiResponse<UserStorageView>> delete(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable String key,
+            @RequestHeader(value = "If-Match", required = false) String ifMatch) {
+        Long expectedVersion = (ifMatch == null || ifMatch.isBlank()) ? null : parseIfMatch(ifMatch);
+        UserStorageService.PutResult result = userStorageService.delete(principal.userId(), key, expectedVersion);
+        if (result.conflict()) {
+            ApiResponse<UserStorageView> conflict = new ApiResponse<>(
+                    ErrorCode.STORAGE_VERSION_CONFLICT.name(),
+                    ErrorCode.STORAGE_VERSION_CONFLICT.getMessage(),
+                    result.view(), RequestIds.current());
+            return ResponseEntity.status(ErrorCode.STORAGE_VERSION_CONFLICT.getHttpStatus()).body(conflict);
+        }
+        return ResponseEntity.ok(ApiResponse.ok(null));
     }
 
     private static long parseIfMatch(String ifMatch) {
