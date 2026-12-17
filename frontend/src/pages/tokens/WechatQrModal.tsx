@@ -1,0 +1,408 @@
+import {
+  CheckCircleOutlined,
+  ClockCircleOutlined,
+  ExclamationCircleOutlined,
+  QrcodeOutlined,
+  ReloadOutlined,
+  ScanOutlined,
+} from '@ant-design/icons'
+import { useQueryClient } from '@tanstack/react-query'
+import {
+  Alert,
+  App,
+  Button,
+  Input,
+  Modal,
+  Space,
+  Spin,
+  Table,
+  Tag,
+  Typography,
+  type TableProps,
+} from 'antd'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  gameTokensApi,
+  type WechatQrRole,
+  type WechatQrSession,
+} from '../../api/gameTokens'
+import { queryKeys } from '../../api/queryKeys'
+import { formatRoleNameTemplate } from '../../utils/format'
+import { apiErrorMessage } from '../../utils/request'
+
+const { Text } = Typography
+
+interface WechatQrModalProps {
+  open: boolean
+  onClose: () => void
+  onImported?: () => void
+}
+
+function roleKey(role: WechatQrRole): string {
+  return `${role.roleId ?? ''}@${role.serverId ?? 0}`
+}
+
+/** 弹窗关闭即销毁并触发 unmount cleanup，避免在 effect 中同步 setState。 */
+function WechatQrSessionModalContent({
+  onClose,
+  onImported,
+}: {
+  onClose: () => void
+  onImported?: () => void
+}) {
+  const { message } = App.useApp()
+  const queryClient = useQueryClient()
+
+  const [attempt, setAttempt] = useState(0)
+  const [session, setSession] = useState<WechatQrSession | null>(null)
+  const [qrImageUrl, setQrImageUrl] = useState<string | null>(null)
+  const [loadingQr, setLoadingQr] = useState(true)
+  const [errorText, setErrorText] = useState<string | null>(null)
+  const [nameTemplate, setNameTemplate] = useState('{name}-{index}-{id}')
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([])
+  const [confirming, setConfirming] = useState(false)
+
+  const sessionIdRef = useRef<string | null>(null)
+  const confirmedSubmittedRef = useRef(false)
+
+  // 每次挂载或点击“刷新二维码”（attempt 递增）时创建新会话，卸载或重拉时清理未确认会话
+  useEffect(() => {
+    let cancelled = false
+    confirmedSubmittedRef.current = false
+
+    const init = async () => {
+      try {
+        const created = await gameTokensApi.createWechatQrSession()
+        if (cancelled) {
+          if (created.sessionId) {
+            void gameTokensApi.cancelWechatQrSession(created.sessionId).catch(() => {})
+          }
+          return
+        }
+        sessionIdRef.current = created.sessionId ?? null
+        setSession(created)
+        setQrImageUrl(created.qrImageDataUrl ?? null)
+        setErrorText(null)
+      } catch (error) {
+        if (!cancelled) {
+          setErrorText(apiErrorMessage(error, '获取微信登录二维码失败'))
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingQr(false)
+        }
+      }
+    }
+    void init()
+
+    return () => {
+      cancelled = true
+      const id = sessionIdRef.current
+      sessionIdRef.current = null
+      if (id && !confirmedSubmittedRef.current) {
+        void gameTokensApi.cancelWechatQrSession(id).catch(() => {})
+      }
+    }
+  }, [attempt])
+
+  // PENDING / SCANNED 状态下每 1.5s 轮询；标签页隐藏时自动暂停
+  useEffect(() => {
+    const id = session?.sessionId
+    const status = session?.status
+    if (!id || (status !== 'PENDING' && status !== 'SCANNED')) {
+      return
+    }
+    let stopped = false
+    let inFlight = false
+
+    const pollOnce = async () => {
+      if (stopped || inFlight || document.hidden) return
+      inFlight = true
+      try {
+        const next = await gameTokensApi.pollWechatQrSession(id)
+        if (stopped) return
+        setSession(next)
+        if (next.status === 'CONFIRMED') {
+          const roles = next.roles ?? []
+          setSelectedKeys(roles.map(roleKey))
+        }
+      } catch (error) {
+        if (!stopped) {
+          setErrorText(apiErrorMessage(error, '查询扫码状态失败'))
+        }
+      } finally {
+        inFlight = false
+      }
+    }
+
+    const timer = window.setInterval(() => void pollOnce(), 1500)
+    const onVisibility = () => {
+      if (!document.hidden) void pollOnce()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [session?.sessionId, session?.status])
+
+  const roles = useMemo(() => session?.roles ?? [], [session?.roles])
+
+  const handleRefresh = () => {
+    setLoadingQr(true)
+    setErrorText(null)
+    setSession(null)
+    setQrImageUrl(null)
+    setSelectedKeys([])
+    setAttempt((n) => n + 1)
+  }
+
+  const handleConfirm = async () => {
+    if (!session?.sessionId) return
+    const selectedSet = new Set(selectedKeys)
+    const selections = roles
+      .filter((r) => selectedSet.has(roleKey(r)))
+      .map((r) => ({
+        roleId: r.roleId ?? '',
+        serverId: r.serverId ?? 0,
+        accountName: formatRoleNameTemplate(nameTemplate, r),
+      }))
+    if (selections.length === 0) {
+      message.warning('请至少勾选一个角色')
+      return
+    }
+    setConfirming(true)
+    try {
+      const imported = await gameTokensApi.confirmWechatQrSession(session.sessionId, { selections })
+      confirmedSubmittedRef.current = true
+      sessionIdRef.current = null
+      await queryClient.invalidateQueries({ queryKey: queryKeys.tokens })
+      message.success(`已加密导入 ${imported.length} 个微信账号`)
+      onImported?.()
+      onClose()
+    } catch (error) {
+      message.error(apiErrorMessage(error, '导入角色失败'))
+    } finally {
+      setConfirming(false)
+    }
+  }
+
+  const columns: TableProps<WechatQrRole>['columns'] = [
+    {
+      title: '角色名称',
+      dataIndex: 'name',
+      key: 'name',
+      render: (name: string | undefined, record) => (
+        <Space direction="vertical" size={0}>
+          <Text strong>{name || `角色_${record.roleId}`}</Text>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            入库名：{formatRoleNameTemplate(nameTemplate, record)}
+          </Text>
+        </Space>
+      ),
+    },
+    {
+      title: '区服',
+      dataIndex: 'serverName',
+      key: 'serverName',
+      width: 96,
+      render: (v: string | undefined) => <Tag>{v || '—'}</Tag>,
+    },
+    {
+      title: '序号',
+      dataIndex: 'roleIndex',
+      key: 'roleIndex',
+      width: 64,
+      align: 'right',
+      render: (v: number | undefined) => <span className="mono-num">{v ?? 0}</span>,
+    },
+    {
+      title: '战力',
+      dataIndex: 'power',
+      key: 'power',
+      width: 110,
+      align: 'right',
+      render: (v: number | undefined) => (
+        <span className="mono-num">{(v ?? 0).toLocaleString()}</span>
+      ),
+    },
+  ]
+
+  const isConfirmed = session?.status === 'CONFIRMED'
+  const isExpired = session?.status === 'EXPIRED'
+  const isScanned = session?.status === 'SCANNED'
+
+  return (
+    <Modal
+      title={
+        <Space>
+          <QrcodeOutlined style={{ color: 'var(--color-accent)' }} />
+          <span>微信扫码添加游戏账号</span>
+        </Space>
+      }
+      open
+      onCancel={onClose}
+      width={isConfirmed ? 680 : 440}
+      footer={
+        isConfirmed ? (
+          <Space>
+            <Button onClick={onClose} disabled={confirming}>
+              取消
+            </Button>
+            <Button
+              type="primary"
+              loading={confirming}
+              disabled={selectedKeys.length === 0}
+              onClick={() => void handleConfirm()}
+            >
+              确认加密入库（已选 {selectedKeys.length} 个）
+            </Button>
+          </Space>
+        ) : (
+          <Space>
+            <Button icon={<ReloadOutlined />} onClick={handleRefresh} loading={loadingQr}>
+              刷新二维码
+            </Button>
+            <Button onClick={onClose}>关闭</Button>
+          </Space>
+        )
+      }
+    >
+      {errorText && (
+        <Alert
+          type="error"
+          showIcon
+          message={errorText}
+          style={{ marginBottom: 16 }}
+          action={
+            <Button size="small" onClick={handleRefresh}>
+              重试
+            </Button>
+          }
+        />
+      )}
+
+      {!isConfirmed ? (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 16,
+            padding: '12px 0',
+          }}
+        >
+          <div
+            style={{
+              width: 220,
+              height: 220,
+              borderRadius: 12,
+              border: '1px solid var(--color-border)',
+              background: '#ffffff',
+              display: 'grid',
+              placeItems: 'center',
+              overflow: 'hidden',
+              position: 'relative',
+            }}
+          >
+            {loadingQr ? (
+              <Spin description="获取二维码中…" />
+            ) : qrImageUrl ? (
+              <>
+                <img
+                  src={qrImageUrl}
+                  alt="微信登录二维码"
+                  style={{
+                    width: 204,
+                    height: 204,
+                    objectFit: 'contain',
+                    opacity: isExpired ? 0.25 : 1,
+                  }}
+                />
+                {isExpired && (
+                  <Button
+                    type="primary"
+                    icon={<ReloadOutlined />}
+                    style={{ position: 'absolute' }}
+                    onClick={handleRefresh}
+                  >
+                    二维码已过期，点击刷新
+                  </Button>
+                )}
+              </>
+            ) : (
+              <Text type="secondary">暂无二维码</Text>
+            )}
+          </div>
+
+          {isExpired ? (
+            <Tag icon={<ExclamationCircleOutlined />} color="error">
+              二维码已过期，请刷新后重试
+            </Tag>
+          ) : isScanned ? (
+            <Tag icon={<ScanOutlined />} color="processing">
+              已扫码，请在微信客户端点击确认登录
+            </Tag>
+          ) : (
+            <Tag icon={<ClockCircleOutlined />} color="default">
+              请使用微信扫一扫登录（有效约 {session?.expiresInSeconds ?? 120} 秒）
+            </Tag>
+          )}
+
+          <Text type="secondary" style={{ fontSize: 12, textAlign: 'center' }}>
+            扫码确认后，服务端自动拉取该微信下的区服角色并由您勾选入库，凭据全程密文存储、不落浏览器本地。
+          </Text>
+        </div>
+      ) : (
+        <Space direction="vertical" size={14} style={{ width: '100%' }}>
+          <Alert
+            type="success"
+            showIcon
+            icon={<CheckCircleOutlined />}
+            message={`扫码成功${session?.nickname ? `（微信：${session.nickname}）` : ''}，共解析到 ${roles.length} 个游戏角色`}
+            description="勾选需要托管的角色后点击“确认加密入库”，服务端将直接换取角色凭据并 AES-256-GCM 加密入库。"
+          />
+
+          <div>
+            <Text strong style={{ display: 'block', marginBottom: 6 }}>
+              账号命名模板
+            </Text>
+            <Input
+              value={nameTemplate}
+              onChange={(e) => setNameTemplate(e.target.value)}
+              placeholder="{name}-{index}-{id}"
+              maxLength={64}
+            />
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              可用变量：{'{name}'} 角色名、{'{index}'} 序号、{'{id}'} 角色ID、{'{server}'} 区服
+            </Text>
+          </div>
+
+          <Table<WechatQrRole>
+            rowKey={roleKey}
+            size="small"
+            columns={columns}
+            dataSource={roles}
+            pagination={false}
+            scroll={{ y: 280 }}
+            rowSelection={{
+              selectedRowKeys: selectedKeys,
+              onChange: (keys) => setSelectedKeys(keys.map(String)),
+            }}
+            locale={{ emptyText: '该微信账号下未查询到可用游戏角色' }}
+          />
+        </Space>
+      )}
+    </Modal>
+  )
+}
+
+/**
+ * 方案 A 微信扫码获取游戏 Token 弹窗（唯一合法 Token 获取途径）。
+ * 浏览器只展示后端转码后的二维码图片与脱敏角色列表，绝不接触 wxCode、combUser 或明文凭据。
+ */
+export function WechatQrModal({ open, onClose, onImported }: WechatQrModalProps) {
+  if (!open) return null
+  return <WechatQrSessionModalContent onClose={onClose} onImported={onImported} />
+}
