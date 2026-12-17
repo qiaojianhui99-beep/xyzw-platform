@@ -57,6 +57,12 @@ public enum ErrorCode {
     STORAGE_VERSION_CONFLICT(HttpStatusHolder.CONFLICT, "存储版本冲突，请基于最新版重试"),
     STORAGE_SENSITIVE_KEY(HttpStatusHolder.UNPROCESSABLE_ENTITY, "该键属于敏感键，禁止云同步"),
 
+    // 微信扫码获取 Token（Phase 4 T1）
+    WECHAT_QR_RATE_LIMITED(HttpStatusHolder.TOO_MANY_REQUESTS, "获取微信登录二维码过于频繁"),
+    WECHAT_QR_SESSION_NOT_FOUND(HttpStatusHolder.NOT_FOUND, "扫码会话不存在或已过期"),
+    WECHAT_QR_SESSION_NOT_CONFIRMED(HttpStatusHolder.CONFLICT, "微信扫码尚未确认，无法导入角色"),
+    WECHAT_QR_UPSTREAM_FAILED(HttpStatusHolder.BAD_GATEWAY, "微信或游戏登录上游接口异常"),
+
     // 422 / 500
     VALIDATION_FAILED(HttpStatusHolder.UNPROCESSABLE_ENTITY, "参数校验失败"),
     INTERNAL_ERROR(HttpStatusHolder.INTERNAL_SERVER_ERROR, "服务器内部错误");
@@ -90,6 +96,7 @@ public enum ErrorCode {
         static final int UNPROCESSABLE_ENTITY = 422;
         static final int INTERNAL_SERVER_ERROR = 500;
         static final int NOT_IMPLEMENTED = 501;
+        static final int BAD_GATEWAY = 502;
 
         private HttpStatusHolder() {
         }

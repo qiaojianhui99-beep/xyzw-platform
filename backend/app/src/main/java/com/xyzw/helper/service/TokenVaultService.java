@@ -94,8 +94,14 @@ public class TokenVaultService {
     /** 导入确认：指纹判重 → 应用生成 UUID → TokenCipher 加密 → 入库 → 审计；任一重复使整批回滚。 */
     @Transactional
     public List<TokenSummaryView> confirmImport(UUID userId, TokenImportRequest request) {
+        return confirmImportEntries(userId, request.entries(), null);
+    }
+
+    /** 供微信扫码等内部渠道复用同一加密/判重/审计管道入库。 */
+    @Transactional
+    public List<TokenSummaryView> confirmImportEntries(UUID userId, List<TokenImportEntry> entries, String source) {
         List<GameTokenEntity> inserted = new ArrayList<>();
-        for (TokenImportEntry entry : request.entries()) {
+        for (TokenImportEntry entry : entries) {
             String fingerprint = fingerprint(entry.credential());
             ThrowUtils.throwIf(tokenMapper.countByUserAndFingerprint(userId, fingerprint) > 0,
                     ErrorCode.TOKEN_DUPLICATE);
@@ -121,8 +127,12 @@ public class TokenVaultService {
             }
             inserted.add(token);
         }
-        auditRecorder.record(userId, "TOKEN_IMPORT", "game_token", null,
-                Map.of("count", inserted.size()));
+        Map<String, Object> auditDetail = new LinkedHashMap<>();
+        auditDetail.put("count", inserted.size());
+        if (source != null && !source.isBlank()) {
+            auditDetail.put("source", source);
+        }
+        auditRecorder.record(userId, "TOKEN_IMPORT", "game_token", null, auditDetail);
         return inserted.stream().map(TokenVaultService::toSummary).toList();
     }
 
