@@ -58,7 +58,9 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -820,6 +822,713 @@ class GameSessionAndWorkerIntegrationTest {
                 .map(GameMessage::cmd)
                 .toList();
     }
+    @Test
+    void climbTowerRetriesAfterPendingRewardRestoresFormationAndRespectsMaxClimb() throws Exception {
+        UserEntity owner = createUser("batch_climb_tower");
+        UUID tokenId = insertEncryptedToken(owner, "爬塔号", "{\"token\":\"wx-climb-tower-secret\"}");
+        wsServer.presetTeamId = 1;
+        for (long[] state : List.of(new long[]{2, 25}, new long[]{2, 25}, new long[]{2, 26})) {
+            Map<String, Object> role = batchRole();
+            role.put("tower", new LinkedHashMap<>(Map.of("energy", state[0], "id", state[1])));
+            wsServer.enqueueRoleSnapshot(role);
+        }
+        wsServer.enqueueResponse("fight_starttower", 1500040, Map.of());
+        wsServer.enqueueResponse("fight_starttower", 0, Map.of("ok", true));
+        wsServer.enqueueResponse("fight_starttower", 0, Map.of("ok", true));
+        String config = """
+                {"formationId":2,"maxClimb":2,"autoClaimRewards":true}
+                """;
+        UUID runId = createPresetRun(owner, tokenId, "climb_tower", config);
+
+        assertTrue(workerService.runOnce("worker-climb-tower"));
+        assertEquals("SUCCEEDED", runMapper.findById(runId).getStatus());
+        assertEquals("SUCCEEDED", stepMapper.findByRunId(runId).get(0).getStatus());
+        assertEquals(3, messagesFor("fight_starttower").size(), "1500040 后继续，且最多成功 2 次");
+        assertEquals(List.of(2L, 1L), saveteamTargets(wsServer));
+        assertEquals(1, messagesFor("tower_claimreward").size());
+        assertEquals(2L, numberAsLong(bodiesFor("tower_claimreward").get(0).get("rewardId")));
+        assertEquals(3, messagesFor("role_getroleinfo").size());
+
+        List<String> commandNames = gameCommands();
+        int firstFight = commandNames.indexOf("fight_starttower");
+        int rewardIndex = commandNames.indexOf("tower_claimreward");
+        int secondFight = -1;
+        for (int idx = firstFight + 1; idx < commandNames.size(); idx++) {
+            if ("fight_starttower".equals(commandNames.get(idx))) {
+                secondFight = idx;
+                break;
+            }
+        }
+        int restore = commandNames.lastIndexOf("presetteam_saveteam");
+        assertTrue(commandNames.indexOf("presetteam_saveteam") < firstFight
+                && firstFight < rewardIndex && rewardIndex < secondFight && secondFight < restore,
+                commandNames.toString());
+        assertTrue(allLogs(runId).contains("爬塔结束"));
+    }
+
+    @Test
+    void climbTowerStopsSuccessfullyOnClearedAndInsufficientEnergyCodes() throws Exception {
+        int[] terminalCodes = {1500010, 1500020};
+        for (int i = 0; i < terminalCodes.length; i++) {
+            wsServer.reset();
+            UserEntity owner = createUser("batch_climb_stop_" + i);
+            UUID tokenId = insertEncryptedToken(owner, "爬塔停止号" + i,
+                    "{\"token\":\"wx-climb-stop-secret-" + i + "\"}");
+            Map<String, Object> role = batchRole();
+            role.put("tower", new LinkedHashMap<>(Map.of("energy", 2, "id", 10)));
+            wsServer.enqueueRoleSnapshot(role);
+            wsServer.enqueueResponse("fight_starttower", terminalCodes[i], Map.of());
+            String config = """
+                    {"formationId":1,"maxClimb":10,"autoClaimRewards":true}
+                    """;
+            UUID runId = createPresetRun(owner, tokenId, "climb_tower", config);
+
+            assertTrue(workerService.runOnce("worker-climb-stop-" + i));
+            assertEquals("SUCCEEDED", runMapper.findById(runId).getStatus(), "code=" + terminalCodes[i]);
+            assertEquals("SUCCEEDED", stepMapper.findByRunId(runId).get(0).getStatus());
+            assertEquals(1, messagesFor("fight_starttower").size());
+        }
+    }
+
+    @Test
+    void climbTowerRetries200400WithBoundedBackoffThenSucceeds() throws Exception {
+        UserEntity owner = createUser("batch_climb_retry");
+        UUID tokenId = insertEncryptedToken(owner, "爬塔退避号", "{\"token\":\"wx-climb-retry-secret\"}");
+        Map<String, Object> role = batchRole();
+        role.put("tower", new LinkedHashMap<>(Map.of("energy", 1, "id", 10)));
+        wsServer.enqueueRoleSnapshot(role);
+        wsServer.enqueueResponse("fight_starttower", 200400, Map.of());
+        wsServer.enqueueResponse("fight_starttower", 200400, Map.of());
+        wsServer.enqueueResponse("fight_starttower", 0, Map.of("ok", true));
+        String config = """
+                {"formationId":1,"maxClimb":1,"autoClaimRewards":true}
+                """;
+        UUID runId = createPresetRun(owner, tokenId, "climb_tower", config);
+
+        assertTrue(workerService.runOnce("worker-climb-retry"));
+        assertEquals("SUCCEEDED", runMapper.findById(runId).getStatus());
+        assertEquals(3, messagesFor("fight_starttower").size(), "200400 应做有界退避重试");
+        assertTrue(allLogs(runId).contains("200400"));
+    }
+
+    @Test
+    void cancellationInsideClimbTowerRestoresFormationAndStopsNextBattle() throws Exception {
+        UserEntity owner = createUser("batch_climb_cancel");
+        UUID tokenId = insertEncryptedToken(owner, "爬塔取消号", "{\"token\":\"wx-climb-cancel-secret\"}");
+        wsServer.presetTeamId = 1;
+        Map<String, Object> role = batchRole();
+        role.put("tower", new LinkedHashMap<>(Map.of("energy", 5, "id", 10)));
+        wsServer.enqueueRoleSnapshot(role);
+        String config = """
+                {"formationId":2,"maxClimb":10,"autoClaimRewards":true}
+                """;
+        UUID runId = createPresetRun(owner, tokenId, "climb_tower", config);
+        wsServer.commandHook = cmd -> {
+            if ("fight_starttower".equals(cmd)) {
+                jdbc.update("UPDATE scheduled_task_runs SET status = 'CANCELED' WHERE id = ?", runId);
+                try {
+                    Thread.sleep(550);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
+
+        assertTrue(workerService.runOnce("worker-climb-cancel"));
+        assertEquals("CANCELED", runMapper.findById(runId).getStatus());
+        assertEquals("CANCELED", stepMapper.findByRunId(runId).get(0).getStatus());
+        assertEquals(1, messagesFor("fight_starttower").size());
+        assertEquals(List.of(2L, 1L), saveteamTargets(wsServer));
+    }
+    @Test
+    void climbWeirdTowerClaimsFreeEnergyRecovers12200020ClaimsTasksAndMergesPairs() throws Exception {
+        UserEntity owner = createUser("batch_weird_tower");
+        UUID tokenId = insertEncryptedToken(owner, "怪异塔号", "{\"token\":\"wx-weird-tower-secret\"}");
+        wsServer.presetTeamId = 1;
+        wsServer.serverResponseTimeMs = serverMillis(10, 0);
+
+        wsServer.enqueueResponse("mergebox_getinfo", 0, Map.of("mergeBox", Map.of("freeEnergy", 5)));
+        Map<String, Object> gridMap = new LinkedHashMap<>();
+        gridMap.put("0", Map.of(
+                "0", Map.of("gridConfId", 0, "gridItemId", 10, "isLock", false),
+                "2", Map.of("gridConfId", 0, "gridItemId", 10, "isLock", false)
+        ));
+        gridMap.put("1", Map.of("1", Map.of("gridConfId", 0, "gridItemId", 10, "isLock", false)));
+        wsServer.enqueueResponse("mergebox_getinfo", 0, Map.of("mergeBox", Map.of(
+                "freeEnergy", 0,
+                "taskMap", Map.of("251212207", 1, "251212208", 0),
+                "taskClaimMap", Map.of(),
+                "gridMap", gridMap
+        )));
+        wsServer.enqueueResponse("mergebox_getinfo", 0, Map.of("mergeBox", Map.of(
+                "taskMap", Map.of(), "taskClaimMap", Map.of(), "gridMap", Map.of())));
+
+        Map<String, Object> initialEvo = Map.of(
+                "energy", 1, "towerId", 10, "rewardTowerId", 1,
+                "taskClaimMap", Map.of("261218", Map.of()));
+        wsServer.enqueueResponse("evotower_getinfo", 0, Map.of("evoTower", initialEvo));
+        wsServer.enqueueResponse("evotower_getinfo", 0, Map.of("evoTower", initialEvo));
+        Map<String, Object> finalEvo = Map.of(
+                "energy", 0, "towerId", 10, "rewardTowerId", 1,
+                "taskClaimMap", Map.of("261218", Map.of("1", false, "2", true, "3", 0)));
+        wsServer.enqueueResponse("evotower_getinfo", 0, Map.of("evoTower", finalEvo));
+        wsServer.enqueueResponse("evotower_readyfight", 12200020, Map.of());
+        wsServer.enqueueResponse("evotower_readyfight", 0, Map.of("ok", true));
+
+        String config = """
+                {
+                  "formationId": 2,
+                  "maxClimb": 5,
+                  "claimFreeEnergy": true,
+                  "mergeItems": true,
+                  "maxMergeRounds": 5,
+                  "autoClaimTasks": true
+                }
+                """;
+        UUID runId = createPresetRun(owner, tokenId, "climb_weird_tower", config);
+
+        assertTrue(workerService.runOnce("worker-weird-tower"));
+        assertEquals("SUCCEEDED", runMapper.findById(runId).getStatus());
+        assertEquals("SUCCEEDED", stepMapper.findByRunId(runId).get(0).getStatus());
+        assertEquals(List.of(2L, 1L), saveteamTargets(wsServer));
+        assertEquals(1, messagesFor("mergebox_claimfreeenergy").size());
+        assertEquals(1, messagesFor("evotower_claimreward").size());
+        assertEquals(2, messagesFor("evotower_readyfight").size());
+        assertEquals(1, messagesFor("evotower_fight").size());
+        assertEquals(1, numberAsLong(bodiesFor("evotower_fight").get(0).get("battleNum")));
+        assertEquals(1, numberAsLong(bodiesFor("evotower_fight").get(0).get("winNum")));
+
+        assertEquals(List.of(1L, 3L), bodiesFor("evotower_claimtask").stream()
+                .map(body -> numberAsLong(body.get("taskId"))).toList());
+        assertEquals(1, messagesFor("mergebox_claimmergeprogress").size());
+        assertEquals(251212207L, numberAsLong(bodiesFor("mergebox_claimmergeprogress").get(0).get("taskId")));
+        assertEquals(1, messagesFor("mergebox_mergeitem").size());
+        Map<String, Object> sourcePos = (Map<String, Object>) bodiesFor("mergebox_mergeitem").get(0).get("sourcePos");
+        Map<String, Object> targetPos = (Map<String, Object>) bodiesFor("mergebox_mergeitem").get(0).get("targetPos");
+        assertEquals(0L, numberAsLong(sourcePos.get("gridX")));
+        assertEquals(0L, numberAsLong(sourcePos.get("gridY")));
+        assertEquals(0L, numberAsLong(targetPos.get("gridX")));
+        assertEquals(2L, numberAsLong(targetPos.get("gridY")));
+        assertEquals(0, messagesFor("mergebox_automergeitem").size());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void climbWeirdTowerSkipsFreeEnergyClaimWhenServerFreeEnergyIsZero() throws Exception {
+        UserEntity owner = createUser("batch_weird_zero");
+        UUID tokenId = insertEncryptedToken(owner, "怪异塔零能量号", "{\"token\":\"wx-weird-zero-secret\"}");
+        wsServer.setResponseBody("mergebox_getinfo", Map.of("mergeBox", Map.of("freeEnergy", 0)));
+        wsServer.setResponseBody("evotower_getinfo", Map.of("evoTower", Map.of(
+                "energy", 0, "towerId", 10, "rewardTowerId", 1)));
+        String config = """
+                {
+                  "formationId": 2, "maxClimb": 5, "claimFreeEnergy": true,
+                  "mergeItems": false, "maxMergeRounds": 3, "autoClaimTasks": false
+                }
+                """;
+        UUID runId = createPresetRun(owner, tokenId, "climb_weird_tower", config);
+
+        assertTrue(workerService.runOnce("worker-weird-zero"));
+        assertEquals("SUCCEEDED", runMapper.findById(runId).getStatus());
+        assertEquals(0, messagesFor("mergebox_claimfreeenergy").size());
+        assertEquals(0, messagesFor("presetteam_saveteam").size());
+        assertTrue(allLogs(runId).contains("freeEnergy=0"));
+    }
+
+    @Test
+    void climbWeirdTowerUsesAutoMergeForLevelEightTask() throws Exception {
+        UserEntity owner = createUser("batch_weird_automerge");
+        UUID tokenId = insertEncryptedToken(owner, "怪异塔自动合成号", "{\"token\":\"wx-weird-auto-secret\"}");
+        wsServer.setResponseBody("evotower_getinfo", Map.of("evoTower", Map.of(
+                "energy", 0, "towerId", 10, "rewardTowerId", 1, "taskClaimMap", Map.of())));
+        Map<String, Object> gridMap = Map.of("0", Map.of(
+                "0", Map.of("gridConfId", 0, "gridItemId", 10, "isLock", false),
+                "1", Map.of("gridConfId", 0, "gridItemId", 10, "isLock", false)));
+        wsServer.enqueueResponse("mergebox_getinfo", 0, Map.of("mergeBox", Map.of(
+                "taskMap", Map.of("251212208", 1),
+                "taskClaimMap", Map.of("251212208", true),
+                "gridMap", gridMap)));
+        wsServer.enqueueResponse("mergebox_getinfo", 0, Map.of("mergeBox", Map.of(
+                "taskMap", Map.of(), "taskClaimMap", Map.of(), "gridMap", Map.of())));
+        String config = """
+                {
+                  "formationId": 2, "maxClimb": 5, "claimFreeEnergy": false,
+                  "mergeItems": true, "maxMergeRounds": 4, "autoClaimTasks": false
+                }
+                """;
+        UUID runId = createPresetRun(owner, tokenId, "climb_weird_tower", config);
+
+        assertTrue(workerService.runOnce("worker-weird-automerge"));
+        assertEquals("SUCCEEDED", runMapper.findById(runId).getStatus());
+        assertEquals(1, messagesFor("mergebox_automergeitem").size());
+        assertEquals(0, messagesFor("mergebox_mergeitem").size());
+    }
+    @Test
+    void batchFishSplitsTenPullsRefreshesStockAfterFiveAndClaimsExchanges() throws Exception {
+        UserEntity owner = createUser("batch_fish");
+        UUID tokenId = insertEncryptedToken(owner, "钓鱼号", "{\"token\":\"wx-batch-fish-secret\"}");
+        Map<String, Object> initial = batchRole();
+        initial.put("items", new LinkedHashMap<>(Map.of("1011", Map.of("quantity", 105))));
+        wsServer.enqueueRoleSnapshot(initial);
+        Map<String, Object> refreshed = batchRole();
+        refreshed.put("items", new LinkedHashMap<>(Map.of("1011", Map.of("quantity", 20))));
+        wsServer.enqueueRoleSnapshot(refreshed);
+        wsServer.enqueueRoleSnapshot(refreshed);
+        Map<String, Object> exchange = batchRole();
+        exchange.put("items", new LinkedHashMap<>(Map.of("1011", Map.of("quantity", 0))));
+        exchange.put("statistics", new LinkedHashMap<>(Map.of("artifact:point", 45)));
+        wsServer.enqueueRoleSnapshot(exchange);
+        String config = """
+                {"fishType":1,"count":105,"claimExchange":true}
+                """;
+        UUID runId = createPresetRun(owner, tokenId, "batch_fish", config);
+
+        assertTrue(workerService.runOnce("worker-batch-fish"));
+        assertEquals("SUCCEEDED", runMapper.findById(runId).getStatus());
+        List<Map<String, Object>> lotteryBodies = bodiesFor("artifact_lottery");
+        assertEquals(11, lotteryBodies.size(), "10 个十连批次加 1 个余数 5");
+        for (int i = 0; i < 10; i++) {
+            assertEquals(10L, numberAsLong(lotteryBodies.get(i).get("lotteryNumber")));
+            assertEquals(1L, numberAsLong(lotteryBodies.get(i).get("type")));
+            assertEquals(true, lotteryBodies.get(i).get("newFree"));
+        }
+        assertEquals(5L, numberAsLong(lotteryBodies.get(10).get("lotteryNumber")));
+        assertEquals(4, messagesFor("role_getroleinfo").size(), "初始、两次每5批刷新、累计奖励刷新");
+        assertEquals(2, messagesFor("artifact_exchange").size());
+    }
+
+    @Test
+    void batchFishStopsWhenServerReturns400010WithoutSendingRemainder() throws Exception {
+        UserEntity owner = createUser("batch_fish_stop");
+        UUID tokenId = insertEncryptedToken(owner, "钓鱼停止号", "{\"token\":\"wx-fish-stop-secret\"}");
+        Map<String, Object> role = batchRole();
+        role.put("items", new LinkedHashMap<>(Map.of("1012", Map.of("quantity", 25))));
+        wsServer.enqueueRoleSnapshot(role);
+        wsServer.enqueueResponse("artifact_lottery", 400010, Map.of());
+        String config = """
+                {"fishType":2,"count":25,"claimExchange":false}
+                """;
+        UUID runId = createPresetRun(owner, tokenId, "batch_fish", config);
+
+        assertTrue(workerService.runOnce("worker-fish-stop"));
+        assertEquals("SUCCEEDED", runMapper.findById(runId).getStatus());
+        assertEquals(1, messagesFor("artifact_lottery").size());
+    }
+
+    @Test
+    void batchRecruitSplitsTenPullsAndRemainderThenRefreshesRole() throws Exception {
+        UserEntity owner = createUser("batch_recruit");
+        UUID tokenId = insertEncryptedToken(owner, "招募号", "{\"token\":\"wx-batch-recruit-secret\"}");
+        String config = """
+                {"recruitType":2,"count":25}
+                """;
+        UUID runId = createPresetRun(owner, tokenId, "batch_recruit", config);
+
+        assertTrue(workerService.runOnce("worker-batch-recruit"));
+        assertEquals("SUCCEEDED", runMapper.findById(runId).getStatus());
+        List<Map<String, Object>> bodies = bodiesFor("hero_recruit");
+        assertEquals(List.of(10L, 10L, 5L), bodies.stream()
+                .map(body -> numberAsLong(body.get("recruitNumber"))).toList());
+        assertTrue(bodies.stream().allMatch(body -> numberAsLong(body.get("recruitType")) == 2L));
+        assertEquals(1, messagesFor("role_getroleinfo").size());
+    }
+
+    @Test
+    void batchRecruitStopsAtServerLimitAndStillRefreshesRole() throws Exception {
+        UserEntity owner = createUser("batch_recruit_limit");
+        UUID tokenId = insertEncryptedToken(owner, "招募上限号", "{\"token\":\"wx-recruit-limit-secret\"}");
+        wsServer.enqueueResponse("hero_recruit", 7900023, Map.of());
+        String config = """
+                {"recruitType":1,"count":25}
+                """;
+        UUID runId = createPresetRun(owner, tokenId, "batch_recruit", config);
+
+        assertTrue(workerService.runOnce("worker-recruit-limit"));
+        assertEquals("SUCCEEDED", runMapper.findById(runId).getStatus());
+        assertEquals(1, messagesFor("hero_recruit").size());
+        assertEquals(1, messagesFor("role_getroleinfo").size());
+    }
+    @Test
+    void blackMarketSyncSkipsSetWhenServerAlreadyMatchesNormalizedDefaultList() throws Exception {
+        UserEntity owner = createUser("batch_black_same");
+        UUID tokenId = insertEncryptedToken(owner, "黑市相同号", "{\"token\":\"wx-black-same-secret\"}");
+        wsServer.setResponseBody("store_getpurchase", Map.of(
+                "purchaseCnt", 3,
+                "purchaseItemList", List.of(
+                        Map.of("itemId", 2002, "discount", 10, "note", "server-note"),
+                        Map.of("itemId", 1012, "discount", 7),
+                        Map.of("itemId", 2004, "discount", 10),
+                        Map.of("itemId", 2003, "discount", 10)
+                )));
+        UUID runId = createPresetRun(owner, tokenId, "black_market_sync", "{}");
+
+        assertTrue(workerService.runOnce("worker-black-same"));
+        assertEquals("SUCCEEDED", runMapper.findById(runId).getStatus());
+        assertEquals(1, messagesFor("store_getpurchase").size());
+        assertEquals(0, messagesFor("store_setpurchase").size());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void blackMarketSyncNormalizesWireListWritesOnceAndVerifiesReadback() throws Exception {
+        UserEntity owner = createUser("batch_black_update");
+        UUID tokenId = insertEncryptedToken(owner, "黑市更新号", "{\"token\":\"wx-black-update-secret\"}");
+        wsServer.enqueueResponse("store_getpurchase", 0, Map.of(
+                "purchaseCnt", 0,
+                "purchaseItemList", List.of(Map.of("itemId", 2002, "discount", 10))));
+        wsServer.enqueueResponse("store_getpurchase", 0, Map.of(
+                "purchaseCnt", 1,
+                "purchaseItemList", List.of(
+                        Map.of("itemId", 1012, "discount", 7),
+                        Map.of("itemId", 2002, "discount", 10),
+                        Map.of("itemId", 2004, "discount", 10)
+                )));
+        String config = """
+                {
+                  "purchaseItemList": [
+                    {"itemId": 2004, "discount": 99, "note": "must-not-send"},
+                    {"itemId": 1012},
+                    {"itemId": 2002, "discount": 10},
+                    {"itemId": 2004, "discount": 10}
+                  ]
+                }
+                """;
+        UUID runId = createPresetRun(owner, tokenId, "black_market_sync", config);
+
+        assertTrue(workerService.runOnce("worker-black-update"));
+        assertEquals("SUCCEEDED", runMapper.findById(runId).getStatus());
+        assertEquals(1, messagesFor("store_setpurchase").size());
+        Map<String, Object> setBody = bodiesFor("store_setpurchase").get(0);
+        assertEquals(1L, numberAsLong(setBody.get("purchaseCnt")));
+        List<Map<String, Object>> items = (List<Map<String, Object>>) setBody.get("purchaseItemList");
+        assertEquals(List.of(1012L, 2002L, 2004L), items.stream()
+                .map(item -> numberAsLong(item.get("itemId"))).toList());
+        assertEquals(List.of(7L, 10L, 10L), items.stream()
+                .map(item -> numberAsLong(item.get("discount"))).toList());
+        assertTrue(items.stream().allMatch(item -> item.keySet().equals(java.util.Set.of("itemId", "discount"))));
+        assertEquals(2, messagesFor("store_getpurchase").size());
+    }
+
+    @Test
+    void blackMarketSyncFailsWhenReadbackDiffersWithoutResendingWrite() throws Exception {
+        UserEntity owner = createUser("batch_black_mismatch");
+        UUID tokenId = insertEncryptedToken(owner, "黑市校验失败号", "{\"token\":\"wx-black-mismatch-secret\"}");
+        wsServer.enqueueResponse("store_getpurchase", 0, Map.of(
+                "purchaseCnt", 2, "purchaseItemList", List.of(Map.of("itemId", 2002, "discount", 10))));
+        wsServer.enqueueResponse("store_getpurchase", 0, Map.of(
+                "purchaseCnt", 2, "purchaseItemList", List.of(Map.of("itemId", 2002, "discount", 10))));
+        UUID runId = createPresetRun(owner, tokenId, "black_market_sync", "{}");
+
+        assertTrue(workerService.runOnce("worker-black-mismatch"));
+        assertEquals("FAILED", runMapper.findById(runId).getStatus());
+        assertEquals("FAILED", stepMapper.findByRunId(runId).get(0).getStatus());
+        assertEquals(1, messagesFor("store_setpurchase").size());
+        assertEquals(2, messagesFor("store_getpurchase").size());
+        assertTrue(allLogs(runId).contains("写回后校验失败"));
+    }
+
+    @Test
+    void blackMarketSyncUnknownWriteDoesNotResendOrVerify() throws Exception {
+        UserEntity owner = createUser("batch_black_unknown");
+        UUID tokenId = insertEncryptedToken(owner, "黑市未知号", "{\"token\":\"wx-black-unknown-secret\"}");
+        wsServer.enqueueResponse("store_getpurchase", 0, Map.of(
+                "purchaseCnt", 2, "purchaseItemList", List.of(Map.of("itemId", 2002, "discount", 10))));
+        wsServer.dropResponseForCmd = "store_setpurchase";
+        UUID runId = createPresetRun(owner, tokenId, "black_market_sync", "{}");
+
+        assertTrue(workerService.runOnce("worker-black-unknown"));
+        assertEquals("FAILED", runMapper.findById(runId).getStatus());
+        assertEquals("UNKNOWN", stepMapper.findByRunId(runId).get(0).getStatus());
+        assertEquals(1, messagesFor("store_setpurchase").size());
+        assertEquals(1, messagesFor("store_getpurchase").size());
+    }
+    @Test
+    void redeemCodesSkipsRedeemedContinuesOnExplicitRejectAndMasksAllCodesInLogs() throws Exception {
+        UserEntity owner = createUser("batch_redeem");
+        UUID tokenId = insertEncryptedToken(owner, "兑换码号", "{\"token\":\"wx-redeem-secret\"}");
+        Map<String, Object> initial = batchRole();
+        initial.put("statistics", new LinkedHashMap<>(Map.of("cdk:DUP1_0", 1)));
+        wsServer.enqueueRoleSnapshot(initial);
+        wsServer.enqueueRoleSnapshot(batchRole());
+        wsServer.enqueueResponse("system_claimcdkreward", 0, Map.of("reward", List.of(Map.of("id", 1))));
+        wsServer.enqueueResponse("system_claimcdkreward", 7900023, Map.of());
+        String config = """
+                {"codes":"DUP1, NEW2，DUP1; FAIL3","platformType":"h5"}
+                """;
+        UUID runId = createPresetRun(owner, tokenId, "redeem_codes", config);
+
+        assertTrue(workerService.runOnce("worker-redeem"));
+        assertEquals("SUCCEEDED", runMapper.findById(runId).getStatus());
+        assertEquals(List.of("NEW2", "FAIL3"), bodiesFor("system_claimcdkreward").stream()
+                .map(body -> String.valueOf(body.get("key"))).toList());
+        assertTrue(bodiesFor("system_claimcdkreward").stream()
+                .allMatch(body -> "h5".equals(body.get("platformType"))));
+        assertEquals(2, messagesFor("role_getroleinfo").size(), "初始读取与结束刷新");
+
+        String logs = allLogs(runId);
+        assertFalse(logs.contains("DUP1"));
+        assertFalse(logs.contains("NEW2"));
+        assertFalse(logs.contains("FAIL3"));
+        assertTrue(logs.contains("D***1"));
+        assertTrue(logs.contains("N***2"));
+        assertTrue(logs.contains("F***3"));
+    }
+
+    @Test
+    void redeemCodesUnknownStopsImmediatelyWithoutFinalRoleRefresh() throws Exception {
+        UserEntity owner = createUser("batch_redeem_unknown");
+        UUID tokenId = insertEncryptedToken(owner, "兑换码未知号", "{\"token\":\"wx-redeem-unknown-secret\"}");
+        wsServer.enqueueRoleSnapshot(batchRole());
+        wsServer.dropResponseForCmd = "system_claimcdkreward";
+        String config = """
+                {"codes":["UNK-CODE-123"],"platformType":"h5"}
+                """;
+        UUID runId = createPresetRun(owner, tokenId, "redeem_codes", config);
+
+        assertTrue(workerService.runOnce("worker-redeem-unknown"));
+        assertEquals("FAILED", runMapper.findById(runId).getStatus());
+        assertEquals("UNKNOWN", stepMapper.findByRunId(runId).get(0).getStatus());
+        assertEquals(1, messagesFor("system_claimcdkreward").size());
+        assertEquals(1, messagesFor("role_getroleinfo").size());
+    }
+
+    @Test
+    void redeemCodesEmptyInputSkipsWithoutAnyGameCommand() throws Exception {
+        UserEntity owner = createUser("batch_redeem_empty");
+        UUID tokenId = insertEncryptedToken(owner, "空兑换码号", "{\"token\":\"wx-redeem-empty-secret\"}");
+        UUID runId = createPresetRun(owner, tokenId, "redeem_codes", "{\"codes\":\" , ； \"}");
+
+        assertTrue(workerService.runOnce("worker-redeem-empty"));
+        assertEquals("SUCCEEDED", runMapper.findById(runId).getStatus());
+        assertTrue(gameCommands().isEmpty());
+    }
+    @Test
+    void bossTowerRespectsRangeBranchBossCountAndBoxCount() throws Exception {
+        Object[][] cases = {
+                {"auto", 2, 2, 3, 2, 3},
+                {"4-5", 4, 2, 9, 2, 0},
+                {"4-5", 3, 2, 9, 0, 0}
+        };
+        for (int i = 0; i < cases.length; i++) {
+            wsServer.reset();
+            UserEntity owner = createUser("batch_boss_tower_" + i);
+            UUID tokenId = insertEncryptedToken(owner, "宝库号" + i,
+                    "{\"token\":\"wx-boss-tower-secret-" + i + "\"}");
+            wsServer.setResponseBody("bosstower_getinfo", Map.of(
+                    "bossTower", Map.of("towerId", cases[i][1])));
+            String config = """
+                    {"towerRange":"%s","bossCount":%s,"boxCount":%s}
+                    """.formatted(cases[i][0], cases[i][2], cases[i][3]);
+            UUID runId = createPresetRun(owner, tokenId, "boss_tower", config);
+
+            assertTrue(workerService.runOnce("worker-boss-tower-" + i));
+            assertEquals("SUCCEEDED", runMapper.findById(runId).getStatus(), "case=" + i);
+            assertEquals((int) cases[i][4], messagesFor("bosstower_startboss").size(), "bosses case=" + i);
+            assertEquals((int) cases[i][5], messagesFor("bosstower_startbox").size(), "boxes case=" + i);
+        }
+    }
+    @Test
+    @SuppressWarnings("unchecked")
+    void campChallengeUsesServerDateTargetsTeamSetParamsAndFiltersTaskClaims() throws Exception {
+        UserEntity owner = createUser("batch_camp");
+        UUID tokenId = insertEncryptedToken(owner, "营地号", "{\"token\":\"wx-camp-secret\"}");
+        wsServer.serverResponseTimeMs = serverMillis(10, 0);
+        wsServer.presetTeamPayload = Map.of("presetTeamInfo", Map.of(
+                "useTeamId", 1,
+                "presetTeamInfo", Map.of("1", Map.of(
+                        "teamId", 1,
+                        "teamInfo", Map.of(
+                                "1", Map.of("heroId", 101),
+                                "2", Map.of("heroId", 102)
+                        )))
+        ));
+        wsServer.enqueueRoleSnapshot(batchRole());
+        wsServer.enqueueResponse("club_getinfo", 0, Map.of(
+                "siege", Map.of("attackMap", Map.of("261218", Map.of("attackCnt", 8))),
+                "club", Map.of("oppoMap", Map.of(
+                        "10", Map.of("defenders", Map.of(
+                                "1", Map.of("roleId", 500, "challengeCnt", 1, "failCnt", 2, "defeated", false),
+                                "2", Map.of("roleId", 501, "defeated", true)
+                        )),
+                        "2", Map.of("defenders", Map.of(
+                                "5", Map.of("roleId", 502, "challengeCnt", 3, "failCnt", 1)
+                        ))
+                ))
+        ));
+        wsServer.enqueueResponse("club_getinfo", 0, Map.of("siege", Map.of(
+                "taskProgress", Map.of("1", 1, "2", 0, "3", 1, "4", 3),
+                "taskClaimedMap", Map.of("1", true, "3", false)
+        )));
+        wsServer.enqueueResponse("club_attack", 0, Map.of("battleData", Map.of(
+                "result", Map.of("accept", Map.of("ext", Map.of("curHP", 0))))));
+        wsServer.enqueueResponse("club_attack", 0, Map.of("battleData", Map.of(
+                "result", Map.of("accept", Map.of("ext", Map.of("curHP", 50))))));
+        String config = """
+                {"formationId":1,"maxChallenges":3,"claimTasks":true}
+                """;
+        UUID runId = createPresetRun(owner, tokenId, "camp_challenge", config);
+
+        assertTrue(workerService.runOnce("worker-camp"));
+        assertEquals("SUCCEEDED", runMapper.findById(runId).getStatus());
+        assertEquals(0, messagesFor("presetteam_saveteam").size(), "营地阵容随 club_attack 携带，不持久切换");
+
+        assertEquals(List.of(502L, 500L), bodiesFor("club_gettargetteam").stream()
+                .map(body -> numberAsLong(body.get("targetId"))).toList());
+        List<Map<String, Object>> attacks = bodiesFor("club_attack");
+        assertEquals(2, attacks.size());
+        Map<String, Object> firstAttack = attacks.get(0);
+        assertEquals(5L, numberAsLong(firstAttack.get("nodeId")));
+        assertEquals(502L, numberAsLong(firstAttack.get("targetId")));
+        assertEquals(3L, numberAsLong(firstAttack.get("challengeCnt")));
+        assertEquals(1L, numberAsLong(firstAttack.get("failCnt")));
+        assertEquals(false, firstAttack.get("useItem"));
+        Map<String, Object> teamSetParams = (Map<String, Object>) firstAttack.get("teamSetParams");
+        assertEquals(77L, numberAsLong(teamSetParams.get("lordWeaponId")));
+        assertEquals("", teamSetParams.get("petUId"));
+        Map<String, Object> battleTeam = (Map<String, Object>) teamSetParams.get("battleTeam");
+        assertEquals(101L, numberAsLong(battleTeam.get("1")));
+        assertEquals(102L, numberAsLong(battleTeam.get("2")));
+
+        assertEquals(List.of(3L, 4L), bodiesFor("club_taskclaim").stream()
+                .map(body -> numberAsLong(body.get("confId"))).toList());
+    }
+
+    @Test
+    void campChallengeAtDailyLimitSkipsTargetsAndMissingClaimFieldsWithoutFailure() throws Exception {
+        UserEntity owner = createUser("batch_camp_limit");
+        UUID tokenId = insertEncryptedToken(owner, "营地上限号", "{\"token\":\"wx-camp-limit-secret\"}");
+        wsServer.serverResponseTimeMs = serverMillis(10, 0);
+        wsServer.presetTeamPayload = Map.of("presetTeamInfo", Map.of(
+                "useTeamId", 1,
+                "presetTeamInfo", Map.of(
+                        "1", Map.of("teamInfo", Map.of("1", Map.of("heroId", 101))),
+                        "2", Map.of("teamInfo", Map.of("2", Map.of("heroId", 202)))
+                )
+        ));
+        wsServer.enqueueRoleSnapshot(batchRole());
+        wsServer.enqueueResponse("club_getinfo", 0, Map.of(
+                "siege", Map.of("attackMap", Map.of("261218", Map.of("attackCnt", 10))),
+                "club", Map.of("oppoMap", Map.of(
+                        "1", Map.of("defenders", Map.of(
+                                "1", Map.of("roleId", 900, "defeated", false))))
+        )));
+        wsServer.enqueueResponse("club_getinfo", 0, Map.of("siege", Map.of(
+                "attackMap", Map.of("261218", Map.of("attackCnt", 10)))));
+        String config = """
+                {"arenaFormation":2,"maxChallenges":3,"claimTasks":true}
+                """;
+        UUID runId = createPresetRun(owner, tokenId, "camp_challenge", config);
+
+        assertTrue(workerService.runOnce("worker-camp-limit"));
+        assertEquals("SUCCEEDED", runMapper.findById(runId).getStatus());
+        assertEquals(0, messagesFor("club_gettargetteam").size());
+        assertEquals(0, messagesFor("club_attack").size());
+        assertEquals(0, messagesFor("club_taskclaim").size());
+        String logs = allLogs(runId);
+        assertTrue(logs.contains("已达上限"));
+        assertTrue(logs.contains("缺少 taskProgress/taskClaimedMap"));
+    }
+    @Test
+    void legacyClaimLogsOnlyNumericRewardAndQuantitySummary() throws Exception {
+        UserEntity owner = createUser("batch_legacy");
+        UUID tokenId = insertEncryptedToken(owner, "功法残卷号", "{\"token\":\"wx-legacy-secret\"}");
+        Map<String, Object> role = batchRole();
+        role.put("items", new LinkedHashMap<>(Map.of("37007", Map.of("quantity", 15))));
+        wsServer.enqueueRoleSnapshot(role);
+        wsServer.enqueueResponse("legacy_claimhangup", 0, Map.of(
+                "reward", List.of(Map.of("value", 5)),
+                "role", Map.of("items", Map.of("37007", Map.of("quantity", 20)))));
+        UUID runId = createPresetRun(owner, tokenId, "legacy_claim", "{}");
+
+        assertTrue(workerService.runOnce("worker-legacy"));
+        assertEquals("SUCCEEDED", runMapper.findById(runId).getStatus());
+        assertEquals(1, messagesFor("role_getroleinfo").size());
+        assertEquals(1, messagesFor("legacy_claimhangup").size());
+        String logs = allLogs(runId);
+        assertTrue(logs.contains("本次获得=5"));
+        assertTrue(logs.contains("当前持有=20"));
+        assertFalse(logs.contains("wx-legacy-secret"));
+    }
+
+    @Test
+    void legacyClaimTreats3500020AsIdempotentSkip() throws Exception {
+        UserEntity owner = createUser("batch_legacy_skip");
+        UUID tokenId = insertEncryptedToken(owner, "功法残卷跳过号", "{\"token\":\"wx-legacy-skip-secret\"}");
+        wsServer.enqueueRoleSnapshot(batchRole());
+        wsServer.enqueueResponse("legacy_claimhangup", 3500020, Map.of());
+        UUID runId = createPresetRun(owner, tokenId, "legacy_claim", "{}");
+
+        assertTrue(workerService.runOnce("worker-legacy-skip"));
+        assertEquals("SUCCEEDED", runMapper.findById(runId).getStatus());
+        assertEquals(1, messagesFor("legacy_claimhangup").size());
+        assertTrue(allLogs(runId).contains("跳过"));
+    }
+    @Test
+    void cancellationDuringBatchFishPreventsNextBatch() throws Exception {
+        UserEntity owner = createUser("batch_fish_cancel");
+        UUID tokenId = insertEncryptedToken(owner, "钓鱼取消号", "{\"token\":\"wx-fish-cancel-secret\"}");
+        Map<String, Object> role = batchRole();
+        role.put("items", new LinkedHashMap<>(Map.of("1011", Map.of("quantity", 25))));
+        wsServer.enqueueRoleSnapshot(role);
+        UUID runId = createPresetRun(owner, tokenId, "batch_fish",
+                "{\"fishType\":1,\"count\":25,\"claimExchange\":false}");
+        wsServer.commandHook = cmd -> {
+            if ("artifact_lottery".equals(cmd)) {
+                jdbc.update("UPDATE scheduled_task_runs SET status = 'CANCELED' WHERE id = ?", runId);
+                try {
+                    Thread.sleep(550);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
+
+        assertTrue(workerService.runOnce("worker-fish-cancel"));
+        assertEquals("CANCELED", runMapper.findById(runId).getStatus());
+        assertEquals("CANCELED", stepMapper.findByRunId(runId).get(0).getStatus());
+        assertEquals(1, messagesFor("artifact_lottery").size(), "取消后不得产生下一批");
+    }
+
+    @Test
+    void cancellationDuringBatchRecruitPreventsNextBatchAndFinalRefresh() throws Exception {
+        UserEntity owner = createUser("batch_recruit_cancel");
+        UUID tokenId = insertEncryptedToken(owner, "招募取消号", "{\"token\":\"wx-recruit-cancel-secret\"}");
+        UUID runId = createPresetRun(owner, tokenId, "batch_recruit",
+                "{\"recruitType\":1,\"count\":25}");
+        wsServer.commandHook = cmd -> {
+            if ("hero_recruit".equals(cmd)) {
+                jdbc.update("UPDATE scheduled_task_runs SET status = 'CANCELED' WHERE id = ?", runId);
+                try {
+                    Thread.sleep(550);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
+
+        assertTrue(workerService.runOnce("worker-recruit-cancel"));
+        assertEquals("CANCELED", runMapper.findById(runId).getStatus());
+        assertEquals("CANCELED", stepMapper.findByRunId(runId).get(0).getStatus());
+        assertEquals(1, messagesFor("hero_recruit").size(), "取消后不得产生下一批");
+        assertEquals(0, messagesFor("role_getroleinfo").size());
+    }
+
+    @Test
+    void redeemCodesFatal200760MarksStepFailedWithoutFinalRefresh() throws Exception {
+        UserEntity owner = createUser("batch_redeem_fatal");
+        UUID tokenId = insertEncryptedToken(owner, "兑换码致命号", "{\"token\":\"wx-redeem-fatal-secret\"}");
+        wsServer.enqueueRoleSnapshot(batchRole());
+        wsServer.errorCodeByCmd.put("system_claimcdkreward", 200760);
+        UUID runId = createPresetRun(owner, tokenId, "redeem_codes",
+                "{\"codes\":[\"FATAL-CODE\"],\"platformType\":\"h5\"}");
+
+        assertTrue(workerService.runOnce("worker-redeem-fatal"));
+        assertEquals("FAILED", runMapper.findById(runId).getStatus());
+        assertEquals("FAILED", stepMapper.findByRunId(runId).get(0).getStatus());
+        assertEquals(1, messagesFor("system_claimcdkreward").size());
+        assertEquals(1, messagesFor("role_getroleinfo").size());
+        assertFalse(allLogs(runId).contains("FATAL-CODE"));
+    }
     private UUID createRoutineRun(UserEntity owner, UUID tokenId, String config) throws Exception {
         UUID templateId = createTemplate(owner, "核心日常闭环", "daily_routine", config);
         UUID taskId = createTask(owner, templateId, "0 0 8 * * *", tokenId);
@@ -979,6 +1688,40 @@ class GameSessionAndWorkerIntegrationTest {
         return Map.of();
     }
 
+    private static Map<String, Object> batchRole() {
+        Map<String, Object> role = new LinkedHashMap<>();
+        role.put("name", "批量测试角色");
+        role.put("level", 4000);
+        role.put("power", 123456L);
+        role.put("lordWeaponId", 77);
+        role.put("items", new LinkedHashMap<String, Object>());
+        role.put("statistics", new LinkedHashMap<String, Object>());
+        role.put("tower", new LinkedHashMap<String, Object>(Map.of("energy", 0, "id", 0)));
+        return role;
+    }
+
+    private static long numberAsLong(Object value) {
+        return value instanceof Number number ? number.longValue() : Long.MIN_VALUE;
+    }
+
+    private List<GameMessage> messagesFor(String cmd) {
+        return wsServer.receivedMessages.stream()
+                .filter(message -> cmd.equals(message.cmd()))
+                .toList();
+    }
+
+    private List<Map<String, Object>> bodiesFor(String cmd) {
+        return messagesFor(cmd).stream().map(TestAccess::body).toList();
+    }
+
+    private UUID createPresetRun(UserEntity owner,
+                                 UUID tokenId,
+                                 String kind,
+                                 String config) throws Exception {
+        UUID templateId = createTemplate(owner, "批量动作-" + kind, kind, config);
+        UUID taskId = createTask(owner, templateId, "0 0 8 * * *", tokenId);
+        return triggerRun(owner, taskId);
+    }
     private static List<Long> saveteamTargets(EmbeddedGameWsServer server) {
         return server.receivedMessages.stream()
                 .filter(m -> "presetteam_saveteam".equals(m.cmd()))
@@ -987,6 +1730,11 @@ class GameSessionAndWorkerIntegrationTest {
     }
 
     private static final class TestAccess {
+        @SuppressWarnings("unchecked")
+        private static Map<String, Object> body(GameMessage message) {
+            Object body = message.bodyData();
+            return body instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
+        }
         private static long teamId(GameMessage message) {
             Object value = commandBody(message).get("teamId");
             return value instanceof Number n ? n.longValue() : -1L;
@@ -1005,6 +1753,9 @@ class GameSessionAndWorkerIntegrationTest {
         final AtomicInteger acceptedConnections = new AtomicInteger();
         final List<GameMessage> receivedMessages = new CopyOnWriteArrayList<>();
         final Map<String, Integer> errorCodeByCmd = new ConcurrentHashMap<>();
+        final Map<String, Queue<ScriptedResponse>> commandScripts = new ConcurrentHashMap<>();
+        final Map<String, Map<String, Object>> stableResponseBodies = new ConcurrentHashMap<>();
+        final Queue<Map<String, Object>> roleSnapshots = new ConcurrentLinkedQueue<>();
         final Map<Integer, Integer> saveteamErrorByTeamId = new ConcurrentHashMap<>();
         volatile String dropResponseForCmd = null;
         volatile int dropSaveteamOnCall = 0;
@@ -1041,6 +1792,9 @@ class GameSessionAndWorkerIntegrationTest {
             acceptedConnections.set(0);
             receivedMessages.clear();
             errorCodeByCmd.clear();
+            commandScripts.clear();
+            stableResponseBodies.clear();
+            roleSnapshots.clear();
             saveteamErrorByTeamId.clear();
             dropResponseForCmd = null;
             dropSaveteamOnCall = 0;
@@ -1073,6 +1827,24 @@ class GameSessionAndWorkerIntegrationTest {
             arenaTargetBody = Map.of("rankList", List.of(Map.of("roleId", "7001", "id", 7002)));
             serverSeq.set(10L);
             helpSlotFilled.set(0);
+        }
+
+        void enqueueResponse(String cmd, int code, Map<String, Object> body) {
+            commandScripts.computeIfAbsent(cmd, ignored -> new ConcurrentLinkedQueue<>())
+                    .add(new ScriptedResponse(code, body == null ? Map.of() : body));
+        }
+
+        void setResponseBody(String cmd, Map<String, Object> body) {
+            stableResponseBodies.put(cmd, body == null ? Map.of() : body);
+        }
+
+        void enqueueRoleSnapshot(Map<String, Object> role) {
+            roleSnapshots.add(role);
+        }
+
+        private ScriptedResponse pollScript(String cmd) {
+            Queue<ScriptedResponse> queue = commandScripts.get(cmd);
+            return queue == null ? null : queue.poll();
         }
 
         void start() {
@@ -1159,6 +1931,17 @@ class GameSessionAndWorkerIntegrationTest {
                 sendResponse(out, cmd + "resp", req.seq(), nextSeq, nowMs, forcedError, Map.of(), false);
                 return;
             }
+            ScriptedResponse scripted = pollScript(cmd);
+            if (scripted != null) {
+                sendResponse(out, cmd + "resp", req.seq(), nextSeq, nowMs,
+                        scripted.code(), scripted.body(), false);
+                return;
+            }
+            Map<String, Object> stableBody = stableResponseBodies.get(cmd);
+            if (stableBody != null) {
+                sendResponse(out, cmd + "resp", req.seq(), nextSeq, nowMs, 0, stableBody, false);
+                return;
+            }
             if ("legion_signin".equals(cmd)) {
                 // 模拟今天已签到（2300190），验证幂等跳过
                 sendResponse(out, "legion_signinresp", req.seq(), nextSeq, nowMs, 2300190, Map.of(), false);
@@ -1210,6 +1993,12 @@ class GameSessionAndWorkerIntegrationTest {
                 return;
             }
             if ("role_getroleinfo".equals(cmd)) {
+                Map<String, Object> scriptedRole = roleSnapshots.poll();
+                if (scriptedRole != null) {
+                    sendResponse(out, "role_getroleinforesp", req.seq(), nextSeq, nowMs, 0,
+                            Map.of("role", scriptedRole), true);
+                    return;
+                }
                 int filled = Math.min(4, 2 + helpSlotFilled.get());
                 List<Map<String, Object>> helpers = new ArrayList<>();
                 for (int i = 0; i < filled; i++) {
@@ -1303,6 +2092,9 @@ class GameSessionAndWorkerIntegrationTest {
             out.write(resp.getBytes(StandardCharsets.UTF_8));
             out.flush();
             return true;
+        }
+
+        private record ScriptedResponse(int code, Map<String, Object> body) {
         }
 
         private record WsFrame(int opcode, byte[] payload) {

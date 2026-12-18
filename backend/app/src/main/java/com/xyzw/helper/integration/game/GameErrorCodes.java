@@ -27,6 +27,7 @@ public final class GameErrorCodes {
             Map.entry(2300370, "俱乐部商品购买数量超出上限"),
             Map.entry(400000, "物品不存在"),
             Map.entry(1500020, "能量不足"),
+            Map.entry(12200020, "怪异塔存在未领取的章节奖励"),
             Map.entry(2300070, "未加入俱乐部"),
             Map.entry(3500020, "没有可领取的奖励"),
             Map.entry(400190, "没有可领取的签到奖励"),

@@ -68,7 +68,31 @@ public final class JdkWebSocketGameSession implements GameSession {
             Map.entry("arena_startarearesp", "arena_startarea"),
             Map.entry("arena_getareatargetresp", "arena_getareatarget"),
             Map.entry("presetteam_getinforesp", "presetteam_getinfo"),
-            Map.entry("presetteam_saveteamresp", "presetteam_saveteam")
+            Map.entry("presetteam_saveteamresp", "presetteam_saveteam"),
+            Map.entry("system_claimcdkrewardresp", "system_claimcdkreward"),
+            Map.entry("fight_starttowerresp", "fight_starttower"),
+            Map.entry("tower_getinforesp", "tower_getinfo"),
+            Map.entry("tower_claimrewardresp", "tower_claimreward"),
+            Map.entry("evotower_getinforesp", "evotower_getinfo"),
+            Map.entry("evotower_fightresp", "evotower_fight"),
+            Map.entry("evotower_readyfightresp", "evotower_readyfight"),
+            Map.entry("evotower_claimrewardresp", "evotower_claimreward"),
+            Map.entry("evotower_claimtaskresp", "evotower_claimtask"),
+            Map.entry("mergebox_getinforesp", "mergebox_getinfo"),
+            Map.entry("mergebox_claimfreeenergyresp", "mergebox_claimfreeenergy"),
+            Map.entry("mergebox_automergeitemresp", "mergebox_automergeitem"),
+            Map.entry("mergebox_mergeitemresp", "mergebox_mergeitem"),
+            Map.entry("mergebox_claimmergeprogressresp", "mergebox_claimmergeprogress"),
+            Map.entry("artifact_lotteryresp", "artifact_lottery"),
+            Map.entry("artifact_exchangeresp", "artifact_exchange"),
+            Map.entry("bosstower_getinforesp", "bosstower_getinfo"),
+            Map.entry("bosstower_startbossresp", "bosstower_startboss"),
+            Map.entry("bosstower_startboxresp", "bosstower_startbox"),
+            Map.entry("club_getinforesp", "club_getinfo"),
+            Map.entry("club_gettargetteamresp", "club_gettargetteam"),
+            Map.entry("club_attackresp", "club_attack"),
+            Map.entry("club_taskclaimresp", "club_taskclaim"),
+            Map.entry("legacy_claimhangupresp", "legacy_claimhangup")
     );
 
     private final String maskedEndpoint;

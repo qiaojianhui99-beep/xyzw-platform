@@ -16,7 +16,7 @@ import java.util.Set;
  * 约定：
  * - config.steps 为非空数组时逐一映射；支持 mock / sleep / protocol / game / game_action；
  * - 缺失 steps 时：
- *   - 若 kind 命中内置真实游戏预设（daily_routine / hang_up_claim / game_sign_in / role_sync /
+ *   - 若 kind 命中内置真实游戏预设（daily_routine / 9 类批量动作 / hang_up_claim / game_sign_in / role_sync /
  *     open_box / black_market / claim_mail / club_sign_in / bottle_claim / collection_free），
  *     自动规划为对应的 game_action 步骤并透传 config 作为参数；
  *   - 否则保持向后兼容，生成单个 mock 步骤（不触发真实游戏外连）。
@@ -36,7 +36,16 @@ public final class StepPlanner {
             "claim_mail",
             "club_sign_in",
             "bottle_claim",
-            "collection_free"
+            "collection_free",
+            "climb_tower",
+            "climb_weird_tower",
+            "batch_fish",
+            "batch_recruit",
+            "black_market_sync",
+            "redeem_codes",
+            "boss_tower",
+            "camp_challenge",
+            "legacy_claim"
     );
 
     private StepPlanner() {

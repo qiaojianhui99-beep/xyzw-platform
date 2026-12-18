@@ -123,6 +123,15 @@ public class GameActionExecutor {
                     timeout, Set.of(12000116, 3500020), "领取珍宝阁免费奖励");
             case "bottle_claim" -> runBottleClaim(context, account, timeout);
             case "daily_routine" -> runDailyRoutine(context, account, params, timeout);
+            case "climb_tower" -> runClimbTower(context, account, params, timeout);
+            case "climb_weird_tower" -> runClimbWeirdTower(context, account, params, timeout);
+            case "batch_fish" -> runBatchFish(context, account, params, timeout);
+            case "batch_recruit" -> runBatchRecruit(context, account, params, timeout);
+            case "black_market_sync" -> runBlackMarketSync(context, account, params, timeout);
+            case "redeem_codes" -> runRedeemCodes(context, account, params, timeout);
+            case "boss_tower" -> runBossTower(context, account, params, timeout);
+            case "camp_challenge" -> runCampChallenge(context, account, params, timeout);
+            case "legacy_claim" -> runLegacyClaim(context, account, timeout);
             default -> throw new StepExecutionException("不支持的游戏预设动作: " + action);
         }
     }
@@ -242,6 +251,831 @@ public class GameActionExecutor {
         runSingleIdempotent(context, account, "bottlehelper_claim", Map.of(), timeout, Set.of(3500020, 200160), "领取盐罐奖励");
     }
 
+    private void runClimbTower(StepContext context,
+                               GameSessionManager.AccountSession account,
+                               Map<String, Object> params,
+                               Duration timeout) {
+        int formationId = strictIntParam(params, "formationId", 1, 1, MAX_FORMATION_ID);
+        int maxClimb = strictIntParam(params, "maxClimb", 100, 1, 100);
+        boolean autoClaimRewards = boolParam(params, "autoClaimRewards", true);
+
+        context.checkActive();
+        readBody(context, account, "tower_getinfo", Map.of(), timeout);
+        Map<String, Object> role = fetchRole(context, account, timeout, false);
+        long energy = BatchActionSupport.parseTowerState(role).energy();
+        if (energy <= 0) {
+            context.log("INFO", "[" + account.accountName() + "] 初始爬塔体力为 0，跳过");
+            return;
+        }
+        pauseBetweenCommands(context);
+
+        long[] energyHolder = {energy};
+        int[] climbed = {0};
+        int[] rewardClaims = {0};
+        runFormationScoped(context, account, formationId, timeout, "爬塔", () -> {
+            while (energyHolder[0] > 0 && climbed[0] < maxClimb) {
+                context.checkActive();
+                BusinessOutcome fight = sendWithFastRetry(context, account, "fight_starttower",
+                        Map.of(), timeout, "爬塔战斗");
+                if (fight.businessCode() != null) {
+                    int code = fight.businessCode();
+                    if (code == 1500010) {
+                        context.log("INFO", "[" + account.accountName() + "] 爬塔已全部通关，停止");
+                        return;
+                    }
+                    if (code == 1500020) {
+                        context.log("INFO", "[" + account.accountName() + "] 爬塔体力不足，停止");
+                        energyHolder[0] = 0;
+                        return;
+                    }
+                    if (code == 1500040) {
+                        if (!autoClaimRewards) {
+                            context.log("WARN", "[" + account.accountName()
+                                    + "] 上座塔奖励未领取且 autoClaimRewards=false，停止爬塔");
+                            return;
+                        }
+                        if (++rewardClaims[0] > 5) {
+                            context.log("WARN", "[" + account.accountName()
+                                    + "] 补领塔奖励后仍持续返回 1500040，停止爬塔避免循环");
+                            return;
+                        }
+                        Map<String, Object> freshRole = fetchRole(context, account, timeout, false);
+                        long rewardFloor = Math.floorDiv(
+                                BatchActionSupport.parseTowerState(freshRole).towerId(), 10L);
+                        if (rewardFloor <= 0) {
+                            context.log("WARN", "[" + account.accountName()
+                                    + "] 无法从服务器 tower.id 计算奖励层，停止爬塔");
+                            return;
+                        }
+                        Map<String, Object> claimParams = new LinkedHashMap<>();
+                        claimParams.put("rewardId", rewardFloor);
+                        boolean claimed = runSingleIdempotent(context, account, "tower_claimreward", claimParams,
+                                timeout, Set.of(3500020), "领取爬塔奖励 rewardId=" + rewardFloor);
+                        pauseBetweenCommands(context);
+                        Map<String, Object> afterClaimRole = fetchRole(context, account, timeout, false);
+                        energyHolder[0] = BatchActionSupport.parseTowerState(afterClaimRole).energy();
+                        if (!claimed) {
+                            context.log("WARN", "[" + account.accountName()
+                                    + "] 塔奖励领奖命令被幂等跳过，停止爬塔并等待下次补差");
+                            return;
+                        }
+                        continue;
+                    }
+                    throwUnexpectedBusiness(account, "fight_starttower", fight);
+                }
+
+                climbed[0]++;
+                context.log("INFO", "[" + account.accountName() + "] 爬塔第 " + climbed[0] + " 次成功");
+                pauseBetweenCommands(context);
+                boolean energyInResponse = findField(fight.bodyMap(), "energy", 6) != null;
+                if (climbed[0] % 5 == 0 || energyInResponse) {
+                    Map<String, Object> refreshedRole = fetchRole(context, account, timeout, false);
+                    energyHolder[0] = BatchActionSupport.parseTowerState(refreshedRole).energy();
+                }
+            }
+        });
+        context.log("INFO", "[" + account.accountName() + "] 爬塔结束 成功次数=" + climbed[0]
+                + " 最大次数=" + maxClimb + " 剩余体力=" + energyHolder[0]);
+    }
+    private void runClimbWeirdTower(StepContext context,
+                                    GameSessionManager.AccountSession account,
+                                    Map<String, Object> params,
+                                    Duration timeout) {
+        int formationId = strictIntParam(params, "formationId", 1, 1, MAX_FORMATION_ID);
+        int maxClimb = strictIntParam(params, "maxClimb", 100, 1, 100);
+        boolean claimFreeEnergy = boolParam(params, "claimFreeEnergy", true);
+        boolean mergeItems = boolParam(params, "mergeItems", true);
+        int maxMergeRounds = strictIntParam(params, "maxMergeRounds", 20, 1, 20);
+        boolean autoClaimTasks = boolParam(params, "autoClaimTasks", true);
+
+        context.checkActive();
+        if (claimFreeEnergy) {
+            claimWeirdFreeEnergy(context, account, timeout);
+        }
+
+        BatchActionSupport.EvoTowerState current = readEvoTowerState(context, account, timeout);
+        if (current.pendingChapterRewards() > 0) {
+            claimPendingEvoTowerRewards(context, account, current, timeout);
+            current = readEvoTowerState(context, account, timeout);
+            if (current.pendingChapterRewards() > 0) {
+                context.log("WARN", "[" + account.accountName()
+                        + "] 怪异塔仍有未领取章节奖励，跳过爬塔但仍尝试后续任务与合成");
+            }
+        }
+
+        int[] climbed = {0};
+        int[] rewardRecoveryAttempts = {0};
+        if (current.energy() > 0 && current.pendingChapterRewards() == 0) {
+            BatchActionSupport.EvoTowerState[] stateHolder = {current};
+            runFormationScoped(context, account, formationId, timeout, "怪异塔", () -> {
+                while (stateHolder[0].energy() > 0 && climbed[0] < maxClimb) {
+                    context.checkActive();
+                    BusinessOutcome ready = sendWithFastRetry(context, account, "evotower_readyfight",
+                            Map.of(), timeout, "怪异塔准备战斗");
+                    if (ready.businessCode() != null) {
+                        if (ready.businessCode() == 12200020) {
+                            if (!recoverEvoTowerRewardAndRefresh(context, account, stateHolder,
+                                    rewardRecoveryAttempts, timeout)) {
+                                return;
+                            }
+                            continue;
+                        }
+                        throwUnexpectedBusiness(account, "evotower_readyfight", ready);
+                    }
+                    pauseBetweenCommands(context);
+
+                    context.checkActive();
+                    Map<String, Object> fightParams = new LinkedHashMap<>();
+                    fightParams.put("battleNum", 1);
+                    fightParams.put("winNum", 1);
+                    BusinessOutcome fight = sendWithFastRetry(context, account, "evotower_fight",
+                            fightParams, timeout, "怪异塔战斗");
+                    if (fight.businessCode() != null) {
+                        if (fight.businessCode() == 12200020) {
+                            if (!recoverEvoTowerRewardAndRefresh(context, account, stateHolder,
+                                    rewardRecoveryAttempts, timeout)) {
+                                return;
+                            }
+                            continue;
+                        }
+                        throwUnexpectedBusiness(account, "evotower_fight", fight);
+                    }
+
+                    climbed[0]++;
+                    context.log("INFO", "[" + account.accountName() + "] 怪异塔第 " + climbed[0] + " 次成功");
+                    pauseBetweenCommands(context);
+                    stateHolder[0] = readEvoTowerState(context, account, timeout);
+                    if (stateHolder[0].pendingChapterRewards() > 0) {
+                        claimPendingEvoTowerRewards(context, account, stateHolder[0], timeout);
+                        stateHolder[0] = readEvoTowerState(context, account, timeout);
+                        if (stateHolder[0].pendingChapterRewards() > 0) {
+                            context.log("WARN", "[" + account.accountName()
+                                    + "] 章节奖励补领后仍未清空，停止怪异塔爬塔");
+                            return;
+                        }
+                    }
+                }
+            });
+            current = stateHolder[0];
+        } else {
+            context.log("INFO", "[" + account.accountName() + "] 怪异塔当前无可爬能量或奖励未清空，跳过战斗");
+        }
+
+        if (autoClaimTasks) {
+            claimEvoTowerDailyTasks(context, account, current, timeout);
+        }
+        int mergeRounds = mergeItems
+                ? runWeirdMergeItems(context, account, maxMergeRounds, timeout)
+                : 0;
+        context.log("INFO", "[" + account.accountName() + "] 怪异塔结束 成功次数=" + climbed[0]
+                + " 最大次数=" + maxClimb + " 合并轮数=" + mergeRounds);
+    }
+
+    private void claimWeirdFreeEnergy(StepContext context,
+                                      GameSessionManager.AccountSession account,
+                                      Duration timeout) {
+        Map<String, Object> body = readBody(context, account, "mergebox_getinfo",
+                Map.of("actType", 1), timeout);
+        Map<String, Object> mergeBox = BatchActionSupport.map(body.get("mergeBox"));
+        long freeEnergy = BatchActionSupport.integralLong(
+                BatchActionSupport.lookup(mergeBox, "freeEnergy"), 0L, "服务器怪异塔免费能量无效");
+        if (freeEnergy <= 0) {
+            context.log("INFO", "[" + account.accountName() + "] 怪异塔 freeEnergy=0，跳过领取免费能量");
+            return;
+        }
+        runSingleIdempotent(context, account, "mergebox_claimfreeenergy", Map.of("actType", 1),
+                timeout, Set.of(3500020), "领取怪异塔免费能量 freeEnergy=" + freeEnergy);
+        pauseBetweenCommands(context);
+    }
+
+    private BatchActionSupport.EvoTowerState readEvoTowerState(StepContext context,
+                                                               GameSessionManager.AccountSession account,
+                                                               Duration timeout) {
+        Map<String, Object> body = readBody(context, account, "evotower_getinfo", Map.of(), timeout);
+        return BatchActionSupport.parseEvoTowerState(body);
+    }
+
+    private EvoRewardClaimResult claimPendingEvoTowerRewards(StepContext context,
+                                                              GameSessionManager.AccountSession account,
+                                                              BatchActionSupport.EvoTowerState state,
+                                                              Duration timeout) {
+        long pending = state.pendingChapterRewards();
+        if (pending <= 0) {
+            return new EvoRewardClaimResult(0, true);
+        }
+        int claimed = 0;
+        for (long i = 0; i < pending; i++) {
+            context.checkActive();
+            BusinessOutcome outcome = sendBusinessCommand(context, account, "evotower_claimreward",
+                    Map.of(), timeout);
+            if (outcome.businessCode() != null) {
+                context.log("WARN", "[" + account.accountName() + "] 补领怪异塔章节奖励失败 code="
+                        + outcome.businessCode() + "，已补领=" + claimed + "/" + pending);
+                return new EvoRewardClaimResult(claimed, false);
+            }
+            claimed++;
+            context.log("INFO", "[" + account.accountName() + "] 怪异塔章节奖励已补领 " + claimed + "/" + pending);
+            pauseBetweenCommands(context);
+        }
+        return new EvoRewardClaimResult(claimed, true);
+    }
+
+    private boolean recoverEvoTowerRewardAndRefresh(StepContext context,
+                                                     GameSessionManager.AccountSession account,
+                                                     BatchActionSupport.EvoTowerState[] stateHolder,
+                                                     int[] attempts,
+                                                     Duration timeout) {
+        if (++attempts[0] > 5) {
+            context.log("WARN", "[" + account.accountName()
+                    + "] 怪异塔持续返回 12200020，超过补领尝试上限，停止爬塔");
+            return false;
+        }
+        context.checkActive();
+        BusinessOutcome outcome = sendBusinessCommand(context, account, "evotower_claimreward",
+                Map.of(), timeout);
+        if (outcome.businessCode() != null) {
+            context.log("WARN", "[" + account.accountName()
+                    + "] 12200020 补领章节奖励失败 code=" + outcome.businessCode() + "，停止怪异塔爬塔");
+            return false;
+        }
+        context.log("INFO", "[" + account.accountName() + "] 12200020 已补领 1 个怪异塔章节奖励");
+        pauseBetweenCommands(context);
+        stateHolder[0] = readEvoTowerState(context, account, timeout);
+        if (stateHolder[0].pendingChapterRewards() > 0) {
+            EvoRewardClaimResult result = claimPendingEvoTowerRewards(context, account, stateHolder[0], timeout);
+            stateHolder[0] = readEvoTowerState(context, account, timeout);
+            if (result.claimed() <= 0 && stateHolder[0].pendingChapterRewards() > 0) {
+                context.log("WARN", "[" + account.accountName()
+                        + "] 12200020 补领章节奖励仍未清空，停止怪异塔爬塔");
+                return false;
+            }
+        }
+        if (stateHolder[0].pendingChapterRewards() > 0) {
+            context.log("WARN", "[" + account.accountName()
+                    + "] 12200020 补领章节奖励仍未清空，停止怪异塔爬塔");
+            return false;
+        }
+        return true;
+    }
+    private void claimEvoTowerDailyTasks(StepContext context,
+                                         GameSessionManager.AccountSession account,
+                                         BatchActionSupport.EvoTowerState state,
+                                         Duration timeout) {
+        if (!state.taskClaimMapPresent()) {
+            context.log("WARN", "[" + account.accountName()
+                    + "] 怪异塔响应缺少 taskClaimMap，跳过每日任务领奖");
+            return;
+        }
+        long serverTime = account.session().serverTime();
+        if (serverTime <= 0) {
+            state = readEvoTowerState(context, account, timeout);
+            serverTime = account.session().serverTime();
+        }
+        if (serverTime <= 0) {
+            context.log("WARN", "[" + account.accountName()
+                    + "] 服务器时间不可用，跳过怪异塔每日任务领奖");
+            return;
+        }
+        String dateKey = BatchActionSupport.serverDateKey(serverTime);
+        for (int taskId = 1; taskId <= 3; taskId++) {
+            if (state.taskClaimed(dateKey, taskId)) {
+                continue;
+            }
+            context.checkActive();
+            Map<String, Object> claimParams = new LinkedHashMap<>();
+            claimParams.put("taskId", taskId);
+            BusinessOutcome outcome = sendBusinessCommand(context, account, "evotower_claimtask",
+                    claimParams, timeout);
+            if (outcome.businessCode() != null) {
+                context.log("WARN", "[" + account.accountName() + "] 领取怪异塔每日任务奖励失败 taskId="
+                        + taskId + " code=" + outcome.businessCode());
+            } else {
+                context.log("INFO", "[" + account.accountName() + "] 已领取怪异塔每日任务奖励 taskId="
+                        + taskId);
+            }
+            pauseBetweenCommands(context);
+        }
+    }
+
+    private int runWeirdMergeItems(StepContext context,
+                                   GameSessionManager.AccountSession account,
+                                   int maxMergeRounds,
+                                   Duration timeout) {
+        int completedRounds = 0;
+        for (int round = 1; round <= maxMergeRounds; round++) {
+            context.checkActive();
+            Map<String, Object> body = readBody(context, account, "mergebox_getinfo",
+                    Map.of("actType", 1), timeout);
+            BatchActionSupport.MergeBoxState state = BatchActionSupport.parseMergeBoxState(body);
+
+            for (int taskId : state.pendingMergeTasks()) {
+                context.checkActive();
+                Map<String, Object> claimParams = new LinkedHashMap<>();
+                claimParams.put("actType", 1);
+                claimParams.put("taskId", taskId);
+                BusinessOutcome outcome = sendBusinessCommand(context, account,
+                        "mergebox_claimmergeprogress", claimParams, timeout);
+                if (outcome.businessCode() != null) {
+                    context.log("WARN", "[" + account.accountName() + "] 领取合成进度奖励失败 taskId="
+                            + taskId + " code=" + outcome.businessCode());
+                } else {
+                    context.log("INFO", "[" + account.accountName() + "] 已领取合成进度奖励 taskId=" + taskId);
+                }
+                pauseBetweenCommands(context);
+            }
+
+            List<BatchActionSupport.GridPair> pairs = state.mergePairs();
+            if (pairs.isEmpty()) {
+                if (round == 1) {
+                    context.log("INFO", "[" + account.accountName() + "] 当前没有可合成的物品");
+                }
+                break;
+            }
+
+            if (state.autoMergeEnabled()) {
+                context.checkActive();
+                boolean proceed = runSingleIdempotent(context, account, "mergebox_automergeitem",
+                        Map.of("actType", 1), timeout, Set.of(400010, 400000), "怪异塔自动合成");
+                pauseBetweenCommands(context);
+                if (!proceed) {
+                    break;
+                }
+            } else {
+                boolean stopped = false;
+                for (BatchActionSupport.GridPair pair : pairs) {
+                    context.checkActive();
+                    Map<String, Object> sourcePos = new LinkedHashMap<>();
+                    sourcePos.put("gridX", pair.source().gridX());
+                    sourcePos.put("gridY", pair.source().gridY());
+                    Map<String, Object> targetPos = new LinkedHashMap<>();
+                    targetPos.put("gridX", pair.target().gridX());
+                    targetPos.put("gridY", pair.target().gridY());
+                    Map<String, Object> mergeParams = new LinkedHashMap<>();
+                    mergeParams.put("actType", 1);
+                    mergeParams.put("sourcePos", sourcePos);
+                    mergeParams.put("targetPos", targetPos);
+                    boolean proceed = runSingleIdempotent(context, account, "mergebox_mergeitem",
+                            mergeParams, timeout, Set.of(400010, 400000),
+                            "怪异塔手动合成 itemId=" + pair.itemId());
+                    pauseBetweenCommands(context);
+                    if (!proceed) {
+                        stopped = true;
+                        break;
+                    }
+                }
+                if (stopped) {
+                    break;
+                }
+            }
+            completedRounds++;
+        }
+        return completedRounds;
+    }
+    private void runBatchFish(StepContext context,
+                              GameSessionManager.AccountSession account,
+                              Map<String, Object> params,
+                              Duration timeout) {
+        int fishType = strictIntParam(params, "fishType", 1, 1, 2);
+        int count = strictIntParam(params, "count", 100, 1, Integer.MAX_VALUE);
+        boolean claimExchange = boolParam(params, "claimExchange", true);
+        int rodId = fishType == 1 ? 1011 : 1012;
+
+        context.checkActive();
+        Map<String, Object> role = fetchRole(context, account, timeout, false);
+        long stock = BatchActionSupport.itemQuantity(role, rodId);
+        int available = (int) Math.min(count, stock);
+        if (available <= 0) {
+            context.log("WARN", "[" + account.accountName() + "] 鱼竿库存为 0 (itemId=" + rodId
+                    + ")，跳过批量钓鱼");
+            return;
+        }
+
+        int batches = available / 10;
+        int remainder = available % 10;
+        int sentCount = 0;
+        boolean inventoryExhausted = false;
+        for (int i = 1; i <= batches; i++) {
+            context.checkActive();
+            Map<String, Object> lotteryParams = new LinkedHashMap<>();
+            lotteryParams.put("type", fishType);
+            lotteryParams.put("lotteryNumber", 10);
+            lotteryParams.put("newFree", true);
+            boolean proceed = runSingleIdempotent(context, account, "artifact_lottery", lotteryParams,
+                    timeout, Set.of(400010), "批量钓鱼 10 连 " + ((i - 1) * 10 + 10) + "/" + available);
+            if (!proceed) {
+                inventoryExhausted = true;
+                break;
+            }
+            sentCount += 10;
+            pauseBetweenCommands(context);
+
+            if (i % 5 == 0) {
+                context.checkActive();
+                Map<String, Object> refreshedRole = fetchRole(context, account, timeout, false);
+                long currentStock = BatchActionSupport.itemQuantity(refreshedRole, rodId);
+                if (currentStock < 10) {
+                    context.log("WARN", "[" + account.accountName() + "] 第 " + i * 10
+                            + " 次后服务器鱼竿库存=" + currentStock + " (<10)，停止后续批量钓鱼");
+                    inventoryExhausted = true;
+                    break;
+                }
+            }
+        }
+
+        if (!inventoryExhausted && remainder > 0) {
+            context.checkActive();
+            Map<String, Object> remainderParams = new LinkedHashMap<>();
+            remainderParams.put("type", fishType);
+            remainderParams.put("lotteryNumber", remainder);
+            remainderParams.put("newFree", true);
+            boolean proceed = runSingleIdempotent(context, account, "artifact_lottery", remainderParams,
+                    timeout, Set.of(400010), "批量钓鱼余数 " + remainder);
+            if (proceed) {
+                sentCount += remainder;
+            }
+            pauseBetweenCommands(context);
+        }
+
+        int exchanged = 0;
+        if (claimExchange) {
+            context.checkActive();
+            Map<String, Object> exchangeRole = fetchRole(context, account, timeout, false);
+            Map<String, Object> statistics = BatchActionSupport.map(exchangeRole.get("statistics"));
+            long points = BatchActionSupport.integralLong(
+                    BatchActionSupport.lookup(statistics, "artifact:point"), 0L, "服务器 artifact:point 无效");
+            long exchangeCount = Math.max(points / 20L, 0L);
+            for (long i = 0; i < exchangeCount; i++) {
+                context.checkActive();
+                BusinessOutcome outcome = sendBusinessCommand(context, account, "artifact_exchange",
+                        Map.of(), timeout);
+                if (outcome.businessCode() != null) {
+                    context.log("WARN", "[" + account.accountName() + "] 累计钓鱼奖励领取停止 code="
+                            + outcome.businessCode());
+                    pauseBetweenCommands(context);
+                    break;
+                }
+                exchanged++;
+                context.log("INFO", "[" + account.accountName() + "] 已领取累计钓鱼奖励 " + exchanged + "/"
+                        + exchangeCount);
+                pauseBetweenCommands(context);
+            }
+        }
+        context.log("INFO", "[" + account.accountName() + "] 批量钓鱼结束 目标=" + count
+                + " 初始库存=" + stock + " 已使用=" + sentCount + " 累计奖励=" + exchanged);
+    }
+
+    private void runBatchRecruit(StepContext context,
+                                 GameSessionManager.AccountSession account,
+                                 Map<String, Object> params,
+                                 Duration timeout) {
+        int recruitType = strictIntParam(params, "recruitType", 1, 1, 3);
+        int count = strictIntParam(params, "count", 100, 1, Integer.MAX_VALUE);
+        int batches = count / 10;
+        int remainder = count % 10;
+        int sentCount = 0;
+        boolean stopped = false;
+
+        for (int i = 1; i <= batches; i++) {
+            context.checkActive();
+            Map<String, Object> recruitParams = new LinkedHashMap<>();
+            recruitParams.put("recruitType", recruitType);
+            recruitParams.put("recruitNumber", 10);
+            boolean proceed = runSingleIdempotent(context, account, "hero_recruit", recruitParams,
+                    timeout, Set.of(7900023, 400010),
+                    "批量招募 10 连 " + ((i - 1) * 10 + 10) + "/" + count);
+            if (!proceed) {
+                stopped = true;
+                break;
+            }
+            sentCount += 10;
+            pauseBetweenCommands(context);
+        }
+
+        if (!stopped && remainder > 0) {
+            context.checkActive();
+            Map<String, Object> recruitParams = new LinkedHashMap<>();
+            recruitParams.put("recruitType", recruitType);
+            recruitParams.put("recruitNumber", remainder);
+            boolean proceed = runSingleIdempotent(context, account, "hero_recruit", recruitParams,
+                    timeout, Set.of(7900023, 400010), "批量招募余数 " + remainder);
+            if (proceed) {
+                sentCount += remainder;
+            }
+            pauseBetweenCommands(context);
+        }
+
+        context.checkActive();
+        fetchRole(context, account, timeout, false);
+        context.log("INFO", "[" + account.accountName() + "] 批量招募结束 type=" + recruitType
+                + " 目标=" + count + " 已发送=" + sentCount + (stopped ? " (服务端上限/库存停止)" : ""));
+    }
+    private void runBlackMarketSync(StepContext context,
+                                    GameSessionManager.AccountSession account,
+                                    Map<String, Object> params,
+                                    Duration timeout) {
+        Object rawList = params.get("purchaseItemList");
+        List<BlackMarketSupport.PurchaseItem> target = rawList == null
+                ? BlackMarketSupport.defaultPurchaseList()
+                : BlackMarketSupport.normalizeTarget(rawList);
+
+        context.checkActive();
+        Map<String, Object> currentBody = readBody(context, account, "store_getpurchase", Map.of(), timeout);
+        List<BlackMarketSupport.PurchaseItem> current = BlackMarketSupport.normalizeServerList(
+                currentBody.get("purchaseItemList"));
+        if (BlackMarketSupport.sameList(current, target)) {
+            context.log("INFO", "[" + account.accountName() + "] 黑市采购清单已是目标配置，跳过下发");
+            return;
+        }
+
+        long currentCount = BatchActionSupport.integralLong(
+                BatchActionSupport.lookup(currentBody, "purchaseCnt"), 0L, "服务器 purchaseCnt 无效");
+        int purchaseCnt = (int) Math.min(Integer.MAX_VALUE, Math.max(1L, currentCount));
+        Map<String, Object> setParams = new LinkedHashMap<>();
+        setParams.put("purchaseCnt", purchaseCnt);
+        setParams.put("purchaseItemList", BlackMarketSupport.toWireList(target));
+        sendWithHandling(context, account, "store_setpurchase", setParams, timeout, Set.of(), false);
+        context.log("INFO", "[" + account.accountName() + "] 已下发黑市采购清单 items=" + target.size()
+                + " purchaseCnt=" + purchaseCnt);
+        pauseBetweenCommands(context);
+
+        context.checkActive();
+        Map<String, Object> verifyBody = readBody(context, account, "store_getpurchase", Map.of(), timeout);
+        List<BlackMarketSupport.PurchaseItem> verified = BlackMarketSupport.normalizeServerList(
+                verifyBody.get("purchaseItemList"));
+        if (!BlackMarketSupport.sameList(verified, target)) {
+            throw new StepExecutionException("[" + account.accountName() + "] 黑市采购清单写回后校验失败");
+        }
+        context.log("INFO", "[" + account.accountName() + "] 黑市采购清单同步完成 items=" + target.size());
+    }
+
+    private void runRedeemCodes(StepContext context,
+                                GameSessionManager.AccountSession account,
+                                Map<String, Object> params,
+                                Duration timeout) {
+        List<String> codes = RedeemCodeSupport.normalize(params.get("codes"));
+        if (codes.isEmpty()) {
+            context.log("WARN", "[" + account.accountName() + "] 未配置有效兑换码，跳过");
+            return;
+        }
+        String platformType = RedeemCodeSupport.normalizePlatformType(params.get("platformType"));
+
+        context.checkActive();
+        Map<String, Object> initialRole = fetchRole(context, account, timeout, false);
+        int successCount = 0;
+        int skippedCount = 0;
+        int failedCount = 0;
+        for (String code : codes) {
+            context.checkActive();
+            String masked = RedeemCodeSupport.mask(code);
+            if (RedeemCodeSupport.isRedeemed(initialRole, code)) {
+                skippedCount++;
+                context.log("INFO", "[" + account.accountName() + "] 兑换码 " + masked + " 已兑换，跳过");
+                continue;
+            }
+            Map<String, Object> claimParams = new LinkedHashMap<>();
+            claimParams.put("key", code);
+            claimParams.put("platformType", platformType);
+            BusinessOutcome outcome = sendBusinessCommand(context, account, "system_claimcdkreward",
+                    claimParams, timeout);
+            if (outcome.businessCode() != null) {
+                failedCount++;
+                context.log("WARN", "[" + account.accountName() + "] 兑换码 " + masked
+                        + " 被服务端拒绝 code=" + outcome.businessCode());
+            } else {
+                successCount++;
+                long rewardCount = rewardCount(outcome.bodyMap());
+                context.log("INFO", "[" + account.accountName() + "] 兑换码 " + masked
+                        + " 兑换成功 rewardCount=" + rewardCount);
+            }
+            pauseBetweenCommands(context);
+        }
+
+        context.checkActive();
+        fetchRole(context, account, timeout, false);
+        context.log("INFO", "[" + account.accountName() + "] 兑换码处理完成 成功=" + successCount
+                + " 跳过=" + skippedCount + " 拒绝=" + failedCount);
+    }
+
+    private static long rewardCount(Map<String, Object> body) {
+        Object reward = body == null ? null : body.get("reward");
+        return reward instanceof List<?> list ? list.size() : 0L;
+    }
+    private void runBossTower(StepContext context,
+                              GameSessionManager.AccountSession account,
+                              Map<String, Object> params,
+                              Duration timeout) {
+        String towerRange = BatchActionSupport.parseBossTowerRange(params.get("towerRange"));
+        int bossCount = strictIntParam(params, "bossCount", 2, 1, 2);
+        int boxCount = strictIntParam(params, "boxCount", 9, 0, 9);
+
+        context.checkActive();
+        Map<String, Object> info = readBody(context, account, "bosstower_getinfo", Map.of(), timeout);
+        int towerId = BatchActionSupport.bossTowerId(info);
+        if (!BatchActionSupport.bossTowerRangeAllows(towerRange, towerId)) {
+            context.log("WARN", "[" + account.accountName() + "] 宝库当前层 " + towerId
+                    + " 不在 towerRange=" + towerRange + " 允许范围，跳过");
+            return;
+        }
+
+        int bossesStarted = 0;
+        for (int i = 1; i <= bossCount; i++) {
+            context.checkActive();
+            boolean proceed = runSingleIdempotent(context, account, "bosstower_startboss", Map.of(),
+                    timeout, Set.of(3500020), "宝库挑战 BOSS " + i + "/" + bossCount + " towerId=" + towerId);
+            if (!proceed) {
+                break;
+            }
+            bossesStarted++;
+            pauseBetweenCommands(context);
+        }
+
+        int boxesOpened = 0;
+        if (towerId >= 1 && towerId <= 3) {
+            for (int i = 1; i <= boxCount; i++) {
+                context.checkActive();
+                boolean proceed = runSingleIdempotent(context, account, "bosstower_startbox", Map.of(),
+                        timeout, Set.of(3500020), "宝库开箱 " + i + "/" + boxCount + " towerId=" + towerId);
+                if (!proceed) {
+                    break;
+                }
+                boxesOpened++;
+                pauseBetweenCommands(context);
+            }
+        }
+        context.log("INFO", "[" + account.accountName() + "] 咸王宝库结束 towerId=" + towerId
+                + " range=" + towerRange + " BOSS=" + bossesStarted + " 开箱=" + boxesOpened);
+    }
+
+    private void runLegacyClaim(StepContext context,
+                                GameSessionManager.AccountSession account,
+                                Duration timeout) {
+        context.checkActive();
+        Map<String, Object> roleBefore = fetchRole(context, account, timeout, false);
+        CommandOutcome outcome = sendWithHandling(context, account, "legacy_claimhangup", Map.of(),
+                timeout, Set.of(3500020), true);
+        if (outcome.skipped()) {
+            context.log("INFO", "[" + account.accountName() + "] 功法残卷无可领奖励，跳过 ("
+                    + outcome.skipReason() + ")");
+            return;
+        }
+        pauseBetweenCommands(context);
+        Map<String, Object> body = outcome.result() == null ? Map.of() : outcome.result().bodyMap();
+        Long rewardValue = firstRewardValue(body.get("reward"));
+        Long quantity = quantityOrNull(BatchActionSupport.map(body.get("role")), 37007);
+        if (quantity == null) {
+            quantity = quantityOrNull(roleBefore, 37007);
+        }
+        if (rewardValue != null && quantity != null) {
+            context.log("INFO", "[" + account.accountName() + "] 功法残卷领取成功 本次获得="
+                    + rewardValue + " 当前持有=" + quantity);
+        } else {
+            context.log("INFO", "[" + account.accountName() + "] 功法残卷领取成功");
+        }
+    }
+
+    private static Long firstRewardValue(Object rewardObj) {
+        if (!(rewardObj instanceof List<?> rewards) || rewards.isEmpty()) {
+            return null;
+        }
+        Map<String, Object> first = BatchActionSupport.map(rewards.get(0));
+        return BatchActionSupport.integralLongOrNull(BatchActionSupport.lookup(first, "value"));
+    }
+
+    private static Long quantityOrNull(Map<String, Object> role, int itemId) {
+        if (role == null || role.isEmpty()) {
+            return null;
+        }
+        Map<String, Object> items = BatchActionSupport.map(role.get("items"));
+        Object itemObj = BatchActionSupport.lookup(items, itemId);
+        if (!(itemObj instanceof Map<?, ?> item)) {
+            return null;
+        }
+        return BatchActionSupport.integralLongOrNull(item.get("quantity"));
+    }
+    private void runCampChallenge(StepContext context,
+                                  GameSessionManager.AccountSession account,
+                                  Map<String, Object> params,
+                                  Duration timeout) {
+        int formationId = params.get("formationId") != null
+                ? strictIntParam(params, "formationId", 1, 1, MAX_FORMATION_ID)
+                : strictIntParam(params, "arenaFormation", 1, 1, MAX_FORMATION_ID);
+        int maxChallenges = strictIntParam(params, "maxChallenges", 3, 1, 3);
+        boolean claimTasks = boolParam(params, "claimTasks", true);
+
+        context.checkActive();
+        Map<String, Object> presetBody = readBody(context, account, "presetteam_getinfo", Map.of(), timeout);
+        Map<String, Object> role = fetchRole(context, account, timeout, false);
+        Map<String, Object> battleTeam = BatchActionSupport.extractBattleTeam(presetBody, formationId);
+        if (battleTeam.isEmpty()) {
+            throw new StepExecutionException("[" + account.accountName()
+                    + "] 无法从 presetteam_getinfo 提取阵容 " + formationId + " 的 battleTeam");
+        }
+        long lordWeaponId = BatchActionSupport.lordWeaponId(role);
+        pauseBetweenCommands(context);
+
+        context.checkActive();
+        Map<String, Object> clubBody = readBody(context, account, "club_getinfo", Map.of(), timeout);
+        long serverTime = account.session().serverTime();
+        if (serverTime <= 0) {
+            fetchRole(context, account, timeout, false);
+            serverTime = account.session().serverTime();
+        }
+        boolean dateAvailable = serverTime > 0;
+        int attackCnt = 0;
+        if (dateAvailable) {
+            String dateKey = BatchActionSupport.serverDateKey(serverTime);
+            attackCnt = BatchActionSupport.campAttackCount(clubBody, dateKey);
+        } else {
+            context.log("WARN", "[" + account.accountName()
+                    + "] 服务器时间不可用，跳过营地挑战次数与目标判断");
+        }
+
+        int attacksDone = 0;
+        if (dateAvailable) {
+            if (attackCnt >= 10) {
+                context.log("WARN", "[" + account.accountName() + "] 营地今日挑战次数已达上限 "
+                        + attackCnt + "/10，跳过挑战");
+            } else {
+                int remainingAttacks = Math.min(maxChallenges, 10 - attackCnt);
+                List<BatchActionSupport.CampTarget> targets = BatchActionSupport.collectCampTargets(clubBody);
+                if (targets.isEmpty()) {
+                    context.log("WARN", "[" + account.accountName() + "] 营地没有可挑战的未击败目标");
+                }
+                for (BatchActionSupport.CampTarget target : targets) {
+                    if (attacksDone >= remainingAttacks) {
+                        break;
+                    }
+                    context.checkActive();
+                    Map<String, Object> targetParams = new LinkedHashMap<>();
+                    targetParams.put("targetId", target.roleId());
+                    BusinessOutcome targetTeam = sendBusinessCommand(context, account, "club_gettargetteam",
+                            targetParams, timeout);
+                    if (targetTeam.businessCode() != null) {
+                        context.log("WARN", "[" + account.accountName() + "] 获取营地目标阵容失败 targetId="
+                                + target.roleId() + " code=" + targetTeam.businessCode());
+                        pauseBetweenCommands(context);
+                        continue;
+                    }
+                    pauseBetweenCommands(context);
+
+                    context.checkActive();
+                    Map<String, Object> teamSetParams = new LinkedHashMap<>();
+                    teamSetParams.put("lordWeaponId", lordWeaponId);
+                    teamSetParams.put("petUId", "");
+                    teamSetParams.put("battleTeam", battleTeam);
+                    Map<String, Object> attackParams = new LinkedHashMap<>();
+                    attackParams.put("nodeId", target.nodeId());
+                    attackParams.put("targetId", target.roleId());
+                    attackParams.put("challengeCnt", target.challengeCnt());
+                    attackParams.put("failCnt", target.failCnt());
+                    attackParams.put("useItem", false);
+                    attackParams.put("teamSetParams", teamSetParams);
+                    BusinessOutcome attack = sendBusinessCommand(context, account, "club_attack",
+                            attackParams, timeout);
+                    attacksDone++;
+                    if (attack.businessCode() != null) {
+                        context.log("WARN", "[" + account.accountName() + "] 营地挑战命令被拒绝 targetId="
+                                + target.roleId() + " code=" + attack.businessCode());
+                    } else {
+                        boolean win = BatchActionSupport.battleWonByCurHp(attack.bodyMap());
+                        context.log(win ? "INFO" : "WARN", "[" + account.accountName() + "] 营地挑战"
+                                + (win ? "胜利" : "失败") + " targetId=" + target.roleId()
+                                + " 已挑战=" + attacksDone + "/" + Math.min(maxChallenges, 10 - attackCnt));
+                    }
+                    pauseBetweenCommands(context);
+                }
+            }
+        }
+
+        int claimedTasks = 0;
+        if (claimTasks) {
+            context.checkActive();
+            Map<String, Object> refreshedClub = readBody(context, account, "club_getinfo", Map.of(), timeout);
+            BatchActionSupport.CampTaskClaimState claimState = BatchActionSupport.campTaskClaims(refreshedClub);
+            if (!claimState.available()) {
+                context.log("WARN", "[" + account.accountName()
+                        + "] club_getinfo.siege 缺少 taskProgress/taskClaimedMap，跳过营地任务领奖");
+            } else {
+                for (int confId : claimState.claimableConfIds()) {
+                    context.checkActive();
+                    Map<String, Object> claimParams = new LinkedHashMap<>();
+                    claimParams.put("confId", confId);
+                    BusinessOutcome outcome = sendBusinessCommand(context, account, "club_taskclaim",
+                            claimParams, timeout);
+                    if (outcome.businessCode() != null) {
+                        context.log("WARN", "[" + account.accountName() + "] 营地任务领奖被拒绝 confId="
+                                + confId + " code=" + outcome.businessCode());
+                    } else {
+                        claimedTasks++;
+                        context.log("INFO", "[" + account.accountName() + "] 营地任务领奖成功 confId=" + confId);
+                    }
+                    pauseBetweenCommands(context);
+                }
+            }
+        }
+        context.log("INFO", "[" + account.accountName() + "] 营地挑战结束 阵容=" + formationId
+                + " 挑战次数=" + attacksDone + " 今日已挑战=" + attackCnt + "/10 领奖=" + claimedTasks);
+    }
     private void runDailyRoutine(StepContext context,
                                  GameSessionManager.AccountSession account,
                                  Map<String, Object> params,
@@ -724,6 +1558,68 @@ public class GameActionExecutor {
         }
     }
 
+    private Map<String, Object> readBody(StepContext context,
+                                         GameSessionManager.AccountSession account,
+                                         String cmd,
+                                         Map<String, Object> params,
+                                         Duration timeout) {
+        CommandOutcome outcome = sendWithHandling(context, account, cmd, params, timeout, Set.of(), false);
+        return outcome.result() == null ? Map.of() : outcome.result().bodyMap();
+    }
+
+    private BusinessOutcome sendBusinessCommand(StepContext context,
+                                                GameSessionManager.AccountSession account,
+                                                String cmd,
+                                                Map<String, Object> params,
+                                                Duration timeout) {
+        context.checkActive();
+        return sendPreparedBusiness(account, cmd, params, timeout);
+    }
+
+    private BusinessOutcome sendPreparedBusiness(GameSessionManager.AccountSession account,
+                                                 String cmd,
+                                                 Map<String, Object> params,
+                                                 Duration timeout) {
+        GameSession session = account.session();
+        try {
+            return new BusinessOutcome(session.send(cmd, params, timeout), null, null);
+        } catch (GameCommandUncertainException e) {
+            throw new StepUnknownResultException("[" + account.accountName() + "] " + e.getMessage());
+        } catch (GameCommandFailedException e) {
+            Integer code = e.serverCode();
+            if (code == null || GameErrorCodes.isSessionFatalCode(code)) {
+                throw new StepExecutionException("[" + account.accountName() + "] " + cmd
+                        + " 失败: " + e.getMessage());
+            }
+            return new BusinessOutcome(null, code, e.getMessage());
+        }
+    }
+
+    private BusinessOutcome sendWithFastRetry(StepContext context,
+                                              GameSessionManager.AccountSession account,
+                                              String cmd,
+                                              Map<String, Object> params,
+                                              Duration timeout,
+                                              String label) {
+        for (int retry = 0; ; retry++) {
+            context.checkActive();
+            BusinessOutcome outcome = sendPreparedBusiness(account, cmd, params, timeout);
+            if (outcome.businessCode() == null || outcome.businessCode() != 200400 || retry >= 3) {
+                return outcome;
+            }
+            context.log("WARN", "[" + account.accountName() + "] " + label
+                    + " 操作太快(200400)，退避重试 " + (retry + 1) + "/3");
+            long delay = Math.max(250L, Math.min(1500L, sessionManager.commandDelayMs())) * (retry + 1);
+            context.sleep(delay);
+        }
+    }
+
+    private static void throwUnexpectedBusiness(GameSessionManager.AccountSession account,
+                                                String cmd,
+                                                BusinessOutcome outcome) {
+        throw new StepExecutionException("[" + account.accountName() + "] " + cmd
+                + " 被服务端拒绝 code=" + outcome.businessCode());
+    }
     private GameSessionManager.AccountSession acquireAccount(StepContext context, UUID tokenId) {
         GameSessionManager.RunSessionScope scope = context.sessionScope();
         if (scope == null) {
@@ -993,5 +1889,14 @@ public class GameActionExecutor {
     }
 
     private record CommandOutcome(GameCommandResult result, boolean skipped, String skipReason) {
+    }
+
+    private record BusinessOutcome(GameCommandResult result, Integer businessCode, String message) {
+        private Map<String, Object> bodyMap() {
+            return result == null ? Map.of() : result.bodyMap();
+        }
+    }
+
+    private record EvoRewardClaimResult(int claimed, boolean complete) {
     }
 }
