@@ -1,0 +1,9 @@
+node_modules
+dist
+e2e
+test-results
+playwright-report
+coverage
+.pnpm-store
+*.local
+*.log

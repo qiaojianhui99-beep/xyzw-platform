@@ -1,8 +1,8 @@
 spring:
   datasource:
-    url: jdbc:postgresql://${XYZW_PG_HOST:postgres}:5432/${XYZW_PG_DB:xyzw_helper}
+    url: jdbc:postgresql://${XYZW_PG_HOST:postgres}:${XYZW_PG_PORT:5432}/${XYZW_PG_DB:xyzw_helper}
     username: ${XYZW_PG_USER:xyzw}
-    password: ${XYZW_PG_PASS:xyzw_pass}
+    password: ${XYZW_PG_PASS:}
   data:
     redis:
       host: ${XYZW_REDIS_HOST:redis}
@@ -11,13 +11,25 @@ spring:
       connect-timeout: 3s
       timeout: 3s
   flyway:
-    enabled: true
+    enabled: ${SPRING_FLYWAY_ENABLED:true}
     # 生产禁止加载 db/seed-local；首个管理员须由运维手工初始化
     locations: classpath:db/migration
 
+# 生产环境关闭 OpenAPI/Knife4j 文档入口；Nginx 层同时对 /doc.html 与 /v3/api-docs 返回 404
+springdoc:
+  api-docs:
+    enabled: ${XYZW_API_DOCS_ENABLED:false}
+  swagger-ui:
+    enabled: ${XYZW_API_DOCS_ENABLED:false}
+
+knife4j:
+  # 与 springdoc.api-docs.enabled 同步关闭，避免 Knife4jConfigController 依赖已禁用的 SpringDocConfigProperties
+  enable: ${XYZW_API_DOCS_ENABLED:false}
+  production: true
+
 xyzw:
   api-docs:
-    # 生产环境关闭文档入口：Nginx 层同时屏蔽 /doc.html 与 /v3/api-docs
-    enabled: false
+    enabled: ${XYZW_API_DOCS_ENABLED:false}
   security:
-    cookie-secure: true
+    cookie-secure: ${XYZW_COOKIE_SECURE:true}
+    trust-forwarded-for: ${XYZW_TRUST_FORWARDED_FOR:true}

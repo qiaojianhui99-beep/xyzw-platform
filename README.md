@@ -10,7 +10,7 @@
 
 技术栈：React 19 + Vite + TypeScript + Ant Design 6（`frontend/`）；Java 21 + Spring Boot 4.2 + MyBatis-Flex + PostgreSQL 17 + Redis 8（`backend/`）。
 
-当前进度：Phase 0～3 已完成（认证、Token 保险箱、审计、任务域、云同步、迁移工具，G3 通过）；2026-12-17 已完成全部复审整改 R1～R10 与 R1～R8 定向回归用例（见 [docs/05a-PHASE3-REVIEW-FIX-PLAN.md](docs/05a-PHASE3-REVIEW-FIX-PLAN.md) §8）。Phase 4 已完成 T0～T8 并通过 G4（应用壳/双主题、Token 保险箱与微信扫码、任务模板/定时计划、Run 时间线与日志、个人设置/云同步、管理端审计与会话管控，验收见 [docs/api/G4-VERIFICATION.md](docs/api/G4-VERIFICATION.md)）；GameFrame 兼容岛按 [ADR 0005](docs/adr/0005-gameframe-island-deferral.md) 延后至 Phase 5。Phase 5～6（Java Worker/BON、容器化）尚未启动。下一步顺序与 G5/G6 验收见 [docs/07-NEXT-STEPS.md](docs/07-NEXT-STEPS.md)。
+当前进度：Phase 0～6 已全部落地并通过 G0～G6。Phase 0～3（认证、Token 保险箱、审计、任务域、云同步、迁移工具及 T9 真实后端联调，G3 通过）；2026-12-17 完成全部复审整改 R1～R10（见 [docs/05a-PHASE3-REVIEW-FIX-PLAN.md](docs/05a-PHASE3-REVIEW-FIX-PLAN.md) §8）。Phase 4（应用壳/双主题、Token 保险箱与微信扫码、任务模板/定时计划、Run 时间线与日志、个人设置/云同步、管理端，G4 验收见 [docs/api/G4-VERIFICATION.md](docs/api/G4-VERIFICATION.md)）。Phase 5（`game-protocol` 黄金样本逐字节对拍、SKIP LOCKED Worker、SSE 实时日志与前端降级轮询，G5 验收见 [docs/api/G5-VERIFICATION.md](docs/api/G5-VERIFICATION.md)）。Phase 6（前后端多阶段 Dockerfile、`compose.yaml`、Nginx 同源反代与 SSE 无缓冲、备份恢复演练 RTO 16.49s 与灰度回滚手册，G6 验收见 [docs/api/G6-VERIFICATION.md](docs/api/G6-VERIFICATION.md)）。运维部署与切换手册见 [docs/ops/DEPLOYMENT-AND-BACKUP.md](docs/ops/DEPLOYMENT-AND-BACKUP.md) 与 [docs/ops/CANARY-AND-ROLLBACK.md](docs/ops/CANARY-AND-ROLLBACK.md)；总进度与边界见 [docs/07-NEXT-STEPS.md](docs/07-NEXT-STEPS.md)。
 
 后端验证：在 `backend/` 执行 `./mvnw verify`（Windows：`.\mvnw.cmd verify`），集成测试需要 Docker，自动创建独立 PostgreSQL 17 和 Redis 8.2 容器，不使用本地开发库。前端验证：在 `frontend/` 执行 `pnpm lint && pnpm typecheck && pnpm test && pnpm build`。
 

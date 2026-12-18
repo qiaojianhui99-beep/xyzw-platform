@@ -1,0 +1,9 @@
+# 后台 Worker 进程配置（与 prod 组合：SPRING_PROFILES_ACTIVE=prod,worker）
+# 仅 API 启动时执行 Flyway 迁移，Worker 显式禁用 Flyway 避免多实例启动竞态
+spring:
+  flyway:
+    enabled: false
+
+xyzw:
+  worker:
+    enabled: true

@@ -1,0 +1,4 @@
+# API 控制面进程配置（与 prod 组合：SPRING_PROFILES_ACTIVE=prod,api）
+xyzw:
+  worker:
+    enabled: false

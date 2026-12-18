@@ -161,6 +161,11 @@ class UserPersistenceTest {
         }
     }
 
+    @Test
+    void lockFirstUserRegistrationReturnsRowWithoutVoidMappingError() {
+        assertEquals(1, users.lockFirstUserRegistration());
+    }
+
     private UserEntity user(String username) {
         UserEntity user = new UserEntity();
         user.setId(UUID.randomUUID());

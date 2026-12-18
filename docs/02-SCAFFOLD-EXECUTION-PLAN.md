@@ -222,15 +222,15 @@ git commit -m "chore: Phase 0+1 scaffold (boot4.2+flex+flyway+knife4j spike, rea
 
 更新本手册末尾《执行记录表》：实际版本组合、ADR 编号、遗留问题。
 
-### G1 门槛检查（Phase 1 完成标准）
+### G1 门槛检查（Phase 1 完成标准）—— 已达成 ✅（2026-12-15，2026-12-18 补录验证）
 
-- [ ] `docker compose -f compose.dev.yaml up -d` 一键拉起 PG + Redis 且均为 healthy
-- [ ] 后端 `./mvnw verify` 全绿，统一响应/异常/RequestId 有测试
-- [ ] 前端 `pnpm lint && pnpm typecheck && pnpm test && pnpm build` 全绿
-- [ ] `/api/v1/meta/health` 经由 Vite 代理联调通过
-- [ ] CI 两条流水线配置就位（本地或远端验证）
-- [ ] Flyway `V1__baseline.sql` 已执行，`flyway_schema_history` 有记录
-- [ ] 两份文档已归位至 `docs/` 并完成首次 git 提交
+- [x] `docker compose -f compose.dev.yaml up -d` 一键拉起 PG + Redis 且均为 healthy（`xyzw-v2-postgres` / `xyzw-v2-redis`，Redis 映射 16379）
+- [x] 后端 `./mvnw verify` 全绿，统一响应/异常/RequestId 有测试（`202878a` 引入 4 个基础单测，现已扩展至全量 165+ 用例）
+- [x] 前端 `pnpm lint && pnpm typecheck && pnpm test && pnpm build` 全绿
+- [x] `/api/v1/meta/health` 经由后端与 Vite 代理联调通过
+- [x] CI 两条流水线配置就位并在 GitHub Actions 远端执行通过（另于 Phase 3 新增 `migration-tool-ci.yml`）
+- [x] Flyway `V1__baseline.sql` 已执行，`flyway_schema_history` 有记录（当前已演进至 V9）
+- [x] 文档已归位至 `docs/` 并完成首次 git 提交（`fee7fc9`）
 
 ---
 
@@ -249,12 +249,12 @@ git commit -m "chore: Phase 0+1 scaffold (boot4.2+flex+flyway+knife4j spike, rea
 | S1 仓库骨架与文档归位 | 2026-12-15 11:15 | 目录树与 4.1 一致；git init（main 分支）；两份文档已归位；.gitignore/README 就位；Wrapper 由 Initializr 生成（本机无旧仓库） | 容器名 xyzw-postgres 被旧容器占用 | 改名 xyzw-v2-postgres/xyzw-v2-redis 避让，旧容器未动 |
 | S2 后端 Spike | 2026-12-15 11:32 | ✅ 全部按目标栈锁定：Boot 4.2.0 + Flex 1.11.8 + Flyway（V1 已执行）+ Knife4j Next 5.9.5；/actuator/health UP；/doc.html HTTP 200；/v3/api-docs OpenAPI 3.1.0 | 首次误从父 POM 跑 run（无主类）→ 改用 `-pl app` | 无需降级，无 ADR；PG 容器 17.12 正常 |
 | S3 前端 Spike | 2026-12-15 11:36 | ✅ 实际版本：Vite 8.4.3 / TS 7.0.2 / antd 6.7.4 / react-router 8.5.4 / zustand 5.1.0 / axios 1.22.0 / tailwind 4.3.5 / vitest 5.1.2（与文档目标全吻合）；`pnpm build`（tsc -b）通过；dev server 5173 HTTP 200，antd Button 模块编译正常 | 本机 node 为 WorkBuddy 内置 22.x，前端命令统一前置 nvm 的 v24.11.1 PATH | 插件链无断裂，无 ADR |
-| S4 compose.dev | | | | |
-| S5 后端骨架与探针 | | | | |
-| S6 Flyway V1 基线 | | | | |
-| S7 前端骨架与脚本 | | | | |
-| S8 CI 工作流 | 2026-12-15 | 已添加后端 JDK 21 + Maven verify（PostgreSQL Testcontainers）与前端 Node 24 + pnpm 10 检查 | GitHub 实际执行结果待推送后核对 | Wrapper 设置 LF 与可执行权限 |
-| S9 冒烟联调 | | | | |
+| S4 compose.dev | 2026-12-15（2026-12-18 补录） | ✅ `compose.dev.yaml`、PG 17 init 扩展与 Redis 8.2 AOF/noeviction 就位（提交 `fee7fc9`）；`docker compose -f compose.dev.yaml config --quiet` 通过，容器均为 healthy | 本机原生 Windows Redis 占用 6379，后续 `d56ff8c` 改为映射 `16379:6379` 隔离 | 旧容器 `xyzw-postgres`/`xyzw-redis` 未动 |
+| S5 后端骨架与探针 | 2026-12-15（2026-12-18 补录） | ✅ `ApiResponse`、`ErrorCode`、`GlobalExceptionHandler`、`RequestIdFilter`、`SecurityConfig`、`MetaController`（`GET /api/v1/meta/health`）与 4 组单测落地（提交 `202878a`） | 无 | `/api/v1/meta/health` 返回 `OK/UP` 并带 `X-Request-Id` |
+| S6 Flyway V1 基线 | 2026-12-15（2026-12-18 补录） | ✅ `V1__baseline.sql` 随 `202878a` 落地，`flyway_schema_history` 版本 1 执行成功（截至 2026-12-18 已演进至 V9） | 无 | PG `pgcrypto` 扩展已就位 |
+| S7 前端骨架与脚本 | 2026-12-15（2026-12-18 补录） | ✅ React 19 + Vite 8 + antd 6 + Tailwind 4 + router/query/zustand + `request.ts` + `authStore.test.ts` 落地（提交 `2669273`）；`lint/typecheck/test/build` 四件套齐备 | 无 | 后续 Phase 2/4 增量扩展业务页与 E2E |
+| S8 CI 工作流 | 2026-12-15（2026-12-18 核对） | ✅ `backend-ci.yml` + `frontend-ci.yml` 落地（提交 `2fda5ca`）；GitHub Actions 远端实测通过（如 `7eb70d8` 对应 Backend CI `#50079088997` 1m15s、Frontend CI `#50079089071` 1m41s 均为 `success`） | Wrapper 已通过 `.gitattributes` 锁定 LF 与可执行权限 | Phase 3 增补 `migration-tool-ci.yml` |
+| S9 冒烟联调 | 2026-12-15（2026-12-18 补录） | ✅ 后端 `GET /api/v1/meta/health` 与 Vite `/api` 代理联调通过，返回统一 `ApiResponse` 与 `X-Request-Id`；2026-12-18 复核 local 后端 HTTP 200 `UP` | 无 | 已承接至后续 G2～G5 全链路验证 |
 | S10 首提交 | 2026-12-15 | 已按项目文档、后端基础、前端骨架分批提交并推送 origin/main | 仓库：qiaojianhui99-beep/xyzw-platform | 后续按功能阶段单独提交 |
 
 ### G0 门槛检查（Phase 0 完成标准）—— 已达成 ✅（2026-12-15）

@@ -3,7 +3,7 @@ package com.xyzw.helper.service;
 import com.xyzw.helper.common.ErrorCode;
 import com.xyzw.helper.exception.BusinessException;
 import com.xyzw.helper.exception.ThrowUtils;
-import com.xyzw.helper.integration.wechat.GameEnvelopeCodec;
+import com.xyzw.helper.gameprotocol.GameEnvelopeCodec;
 import com.xyzw.helper.integration.wechat.WechatGameGateway;
 import com.xyzw.helper.mapper.GameRoleMapper;
 import com.xyzw.helper.model.dto.TokenImportEntry;

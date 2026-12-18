@@ -8,13 +8,13 @@
 |---|---|---|---|---|
 | 00 | `00-README.md` | 本索引：目录地图与文档导航 | 找不到文件时先看这里 | 持续维护 |
 | 01 | `01-REFACTOR-ARCHITECTURE.md` | **架构设计文档（v1.1）**：现状分析、技术栈选型、系统架构、目录规划、Phase 0~6 路线图、落地检查清单 | 评审与开发全程的依据，所有实现以它为准 | 已定稿 |
-| 02 | `02-SCAFFOLD-EXECUTION-PLAN.md` | **搭建执行手册（v1.1 修正落地版）**：Phase 0+1 的 S0~S10 逐步操作命令、兼容性判定表（ADR 落名 0001~0003）、MetaController 健康探针与全链路联调、G0/G1 门槛、执行记录表 | 动手搭建时照此执行，每步回填记录 | Phase 0 ✅（G0 达成）；Phase 1 执行记录见手册，G1 部分项待补 |
+| 02 | `02-SCAFFOLD-EXECUTION-PLAN.md` | **搭建执行手册（v1.1 修正落地版）**：Phase 0+1 的 S0~S10 逐步操作命令、兼容性判定表（ADR 落名 0001~0003）、MetaController 健康探针与全链路联调、G0/G1 门槛、执行记录表 | 动手搭建时照此执行，每步回填记录 | Phase 0 ✅（G0 达成）；Phase 1 ✅（G1 通过，S4~S9 与远端 CI 记录已补齐） |
 | 03 | `03-AUTH-DESIGN.md` | **认证接口设计（v1.1）**：Phase 2 双 Token 鉴权——users 表建模（Flyway V2）、Redis 会话模型、7 个 auth 接口契约、错误码分级、前端单飞刷新设计、T0~T9 任务拆解 | 实现登录/注册/刷新/登出/改密时照此执行 | T0~T9 全部完成（执行记录已回填，ADR 0004 就位）；遗留项见执行记录 |
 | 04 | `04-BACKEND-ENGINEERING-CONVENTIONS.md` | 后端工程约定与参考项目取舍：分层、异常、DTO/VO、Security、测试验证约定 | 后端业务编码与评审前阅读 | 持续维护 |
 | 05 | `05-PHASE3-BUSINESS-PLAN.md` | **核心业务计划（v1.1）**：Phase 3——Token 保险箱（AES-256-GCM）、审计日志、任务模板/计划/Run 状态机、user_storage 云同步、旧数据迁移工具，T0~T10 任务拆解与 G3 门禁 | 开发 Phase 3 业务模块时照此执行 | T0~T10 已完成，G3 通过（验收记录 `docs/api/G3-VERIFICATION.md`；Redis 原生服务停用待管理员） |
 | 05a | `05a-PHASE3-REVIEW-FIX-PLAN.md` | **Phase 3 复审整改计划与执行记录**：R1~R10 逐项方案、验收与待决策项 | 推进控制面整改与核对待办时阅读 | 全部落地（2026-12-17）：R1～R10 及 R1～R8 定向回归用例已全部完成（见 §8） |
 | 06 | `06-PHASE4-FRONTEND-PLAN.md` | **Phase 4 前端业务页面与后端微信扫码收口计划（v1.1）**：方案 A 后端微信扫码会话设计、视觉规范承接、前端路由与 T0~T8 拆解、G4 门禁 | 推进 Phase 4 开发前评审与逐项落地时阅读 | 已完成（2026-12-17）：T0～T8 全部落地，G4 通过（验收记录 `docs/api/G4-VERIFICATION.md`）；GameFrame 兼容岛按 ADR 0005 延后至 Phase 5 |
-| 07 | `07-NEXT-STEPS.md` | **下一步执行清单**：当前进度盘点、Phase 5/6 任务拆解、验收门禁、收尾项与执行记录模板 | 暂停后恢复、开始或推进下一阶段前先读；按表执行并回填 | 持续维护 |
+| 07 | `07-NEXT-STEPS.md` | **下一步执行清单**：当前进度盘点、Phase 5/6 任务拆解、验收门禁、收尾项与执行记录模板 | 暂停后恢复、开始或推进下一阶段前先读；按表执行并回填 | 持续维护（2026-12-18：Phase 0~6 / G0~G6 全部通过；部署/回滚手册见 `docs/ops/`） |
 
 ## 阅读顺序
 
@@ -28,6 +28,6 @@
 | 目录 | 用途 | 填充时机 |
 |---|---|---|
 | `adr/` | 架构决策记录（如 Knife4j 降级、Boot 版本回退） | Phase 0 Spike 触发降级时开始产生 |
-| `api/` | CI 生成的 OpenAPI 契约（openapi-v1.json） | Phase 3 接口定型后 |
+| `api/` | CI 生成的 OpenAPI 契约（openapi-v1.json）与 G3/G4/G5/G6 验收记录 | Phase 3~6 验收阶段 |
 | `migration/` | 旧浏览器数据迁移映射与切换清单 | Phase 3 编写迁移工具时 |
-| `ops/` | 运行手册与兼容性报告 | Phase 6 部署切换时 |
+| `ops/` | 运行手册、备份恢复手册（`DEPLOYMENT-AND-BACKUP.md`）、灰度回滚手册（`CANARY-AND-ROLLBACK.md`）与兼容性/环境处置记录 | Phase 6 部署切换时 |
