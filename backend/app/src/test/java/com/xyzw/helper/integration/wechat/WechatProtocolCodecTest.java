@@ -1,5 +1,7 @@
 package com.xyzw.helper.integration.wechat;
 
+import com.xyzw.helper.gameprotocol.BonCodec;
+import com.xyzw.helper.gameprotocol.GameEnvelopeCodec;
 import org.junit.jupiter.api.Test;
 
 import java.util.HexFormat;

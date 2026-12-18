@@ -1,40 +1,65 @@
-package com.xyzw.helper.integration.wechat;
+package com.xyzw.helper.gameprotocol;
 
 import org.apache.commons.compress.compressors.lz4.FramedLZ4CompressorInputStream;
-import org.apache.commons.compress.compressors.lz4.FramedLZ4CompressorOutputStream;
 
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.Map;
 
 /**
- * 游戏协议外层信封编解码器（对齐原版 bonProtocol.js 的 lx / x 与 g_utils.encode / parse）。
- * - lx ("pl"): LZ4 Frame 压缩 + 前 100 字节 XOR 掩码 + 前 4 字节魔数替换
+ * 游戏协议外层信封编解码器（对齐旧版 bonProtocol.js 的 lx / x / xtm 与 g_utils.encode / parse）。
+ * - lx ("pl"): LZ4 Frame 压缩（lz4js 兼容压缩器）+ 前 100 字节 XOR 掩码 + 前 4 字节魔数替换
  * - x  ("px"): 4 字节随机前缀 + 全文 XOR 掩码 + 前 4 字节魔数替换
+ * - xtm("pt"): 交由可插拔 {@link XtmTransform} 处理（默认透传，与旧版缺少 globalThis.XXTEA 时一致）
  */
 public final class GameEnvelopeCodec {
 
     private static final byte HEADER_P = 112; // 'p'
     private static final byte HEADER_L = 108; // 'l'
     private static final byte HEADER_X = 120; // 'x'
+    private static final byte HEADER_T = 116; // 't'
 
-    private static final byte[] LZ4_FRAME_MAGIC = {0x04, 0x22, 0x4D, 0x18};
     private static final SecureRandom RANDOM = new SecureRandom();
+
+    private static volatile XtmTransform xtmTransform = XtmTransform.IDENTITY;
 
     private GameEnvelopeCodec() {
     }
 
-    /** 编码为 lx ("pl") 信封（用于 /login/serverlist 与 /login/authuser 请求体）。 */
-    public static byte[] encodeLx(Object payload) {
-        return encryptLx(BonCodec.encode(payload), 2 + RANDOM.nextInt(248));
+    public static void setXtmTransform(XtmTransform transform) {
+        xtmTransform = transform == null ? XtmTransform.IDENTITY : transform;
     }
 
-    /** 确定性 mask 版本，仅供黄金样本单测使用。 */
-    static byte[] encryptLx(byte[] plainBon, int mask) {
-        byte[] compressed = lz4FrameCompress(plainBon);
+    /** 按通道加密一个 BON 值（旧版 g_utils.encode(obj, encName)）。 */
+    public static byte[] encode(Object payload, Channel channel) {
+        Channel effective = channel == null ? Channel.AUTO : channel;
+        return switch (effective) {
+            case LX -> encodeLx(payload);
+            case X, AUTO -> encodeX(payload);
+            case XTM -> xtmTransform.encrypt(BonCodec.encode(payload));
+        };
+    }
+
+    /** 按通道解密为 BON 值（旧版 g_utils.parse）。 */
+    public static Object decode(byte[] bytes, Channel channel) {
+        Channel effective = channel == null ? Channel.AUTO : channel;
+        return switch (effective) {
+            case LX -> BonCodec.decode(decryptLx(bytes));
+            case X, AUTO -> BonCodec.decode(decryptX(bytes));
+            case XTM -> BonCodec.decode(decryptXtm(bytes));
+        };
+    }
+
+    /** 编码为 lx ("pl") 信封（用于 /login/serverlist 与 /login/authuser 请求体）。 */
+    public static byte[] encodeLx(Object payload) {
+        return encryptLx(BonCodec.encode(payload), randomMask());
+    }
+
+    /** 确定性 mask 版本，供黄金样本单测使用。 */
+    public static byte[] encryptLx(byte[] plainBon, int mask) {
+        byte[] compressed = Lz4JsFrameCompressor.compress(plainBon);
         if (compressed.length < 4) {
             throw new IllegalStateException("LZ4 frame unexpectedly shorter than 4 bytes");
         }
@@ -50,8 +75,8 @@ public final class GameEnvelopeCodec {
 
     /** 解密 lx ("pl") 信封。 */
     public static byte[] decryptLx(byte[] input) {
-        if (input == null || input.length < 4) {
-            throw new IllegalArgumentException("Invalid lx envelope");
+        if (input == null || input.length <= 4 || input[0] != HEADER_P || input[1] != HEADER_L) {
+            throw new ProtocolDecodeException("Invalid lx envelope");
         }
         byte[] buf = Arrays.copyOf(input, input.length);
         int mask = extractMask(buf);
@@ -59,18 +84,26 @@ public final class GameEnvelopeCodec {
         for (int i = 2; i < limit; i++) {
             buf[i] = (byte) ((buf[i] & 0xFF) ^ mask);
         }
-        System.arraycopy(LZ4_FRAME_MAGIC, 0, buf, 0, 4);
-        return lz4FrameDecompress(buf);
+        // 还原标准 LZ4 Frame 魔数
+        buf[0] = 0x04;
+        buf[1] = 0x22;
+        buf[2] = 0x4D;
+        buf[3] = 0x18;
+        return decompressFrame(buf);
     }
 
     /** 编码为 x ("px") 信封。 */
     public static byte[] encodeX(Object payload) {
         byte[] prefix = new byte[4];
         RANDOM.nextBytes(prefix);
-        return encryptX(BonCodec.encode(payload), prefix, 2 + RANDOM.nextInt(248));
+        return encryptX(BonCodec.encode(payload), prefix, randomMask());
     }
 
-    static byte[] encryptX(byte[] plainBon, byte[] prefix4, int mask) {
+    /** 确定性 prefix/mask 版本，供黄金样本单测使用。 */
+    public static byte[] encryptX(byte[] plainBon, byte[] prefix4, int mask) {
+        if (prefix4 == null || prefix4.length != 4) {
+            throw new IllegalArgumentException("prefix must be 4 bytes");
+        }
         byte[] buf = new byte[plainBon.length + 4];
         System.arraycopy(prefix4, 0, buf, 0, 4);
         System.arraycopy(plainBon, 0, buf, 4, plainBon.length);
@@ -85,8 +118,8 @@ public final class GameEnvelopeCodec {
 
     /** 解密 x ("px") 信封。 */
     public static byte[] decryptX(byte[] input) {
-        if (input == null || input.length < 4) {
-            throw new IllegalArgumentException("Invalid x envelope");
+        if (input == null || input.length <= 4 || input[0] != HEADER_P || input[1] != HEADER_X) {
+            throw new ProtocolDecodeException("Invalid x envelope");
         }
         byte[] buf = Arrays.copyOf(input, input.length);
         int mask = extractMask(buf);
@@ -96,29 +129,41 @@ public final class GameEnvelopeCodec {
         return Arrays.copyOfRange(buf, 4, buf.length);
     }
 
-    /** 自动识别信封类型（pl / px / 明文 BON）并解码外层结构。 */
+    /** 通过 xtm 通道加密（默认透传）。 */
+    public static byte[] encodeXtm(byte[] plainBon) {
+        return xtmTransform.encrypt(plainBon);
+    }
+
+    /** 通过 xtm 通道解密（默认透传）。 */
+    public static byte[] decryptXtm(byte[] input) {
+        if (input == null) {
+            throw new ProtocolDecodeException("Invalid xtm envelope");
+        }
+        return xtmTransform.decrypt(input);
+    }
+
+    /** 自动识别信封类型（pl / px / pt / 明文 BON）并解码外层结构。 */
     public static Object parseRaw(byte[] bytes) {
         if (bytes == null || bytes.length == 0) {
-            return null;
+            throw new ProtocolDecodeException("Empty game protocol frame");
         }
         byte[] plain = bytes;
         if (bytes.length > 4 && bytes[0] == HEADER_P && bytes[1] == HEADER_L) {
             plain = decryptLx(bytes);
         } else if (bytes.length > 4 && bytes[0] == HEADER_P && bytes[1] == HEADER_X) {
             plain = decryptX(bytes);
+        } else if (bytes.length > 3 && bytes[0] == HEADER_P && bytes[1] == HEADER_T) {
+            plain = decryptXtm(bytes);
         }
         return BonCodec.decode(plain);
     }
 
-    /**
-     * 等价于原版 g_utils.parse(res.data).getData()：
-     * 若外层 Map 含 byte[] body 字段，则进一步 BON 解码 body；否则直接返回外层对象。
-     */
+    /** 等价于旧版 g_utils.parse(res.data).getData()：外层含 byte[] body 时进一步 BON 解码 body。 */
     @SuppressWarnings("unchecked")
     public static Map<String, Object> parseMessageData(byte[] bytes) {
         Object raw = parseRaw(bytes);
         if (!(raw instanceof Map<?, ?> rawMap)) {
-            throw new IllegalArgumentException("Unexpected game response envelope");
+            throw new ProtocolDecodeException("Unexpected game response envelope");
         }
         Object body = rawMap.get("body");
         if (body instanceof byte[] bodyBytes) {
@@ -126,9 +171,22 @@ public final class GameEnvelopeCodec {
             if (decodedBody instanceof Map<?, ?> bodyMap) {
                 return (Map<String, Object>) bodyMap;
             }
-            throw new IllegalArgumentException("Unexpected game response body type");
+            throw new ProtocolDecodeException("Unexpected game response body type");
         }
         return (Map<String, Object>) rawMap;
+    }
+
+    /** 解析为 GameMessage（cmd 小写、body 保留原始字节并惰性解码）。 */
+    public static GameMessage parseMessage(byte[] bytes) {
+        Object raw = parseRaw(bytes);
+        if (!(raw instanceof Map<?, ?> rawMap)) {
+            throw new ProtocolDecodeException("Unexpected game response envelope");
+        }
+        return GameMessage.fromRawMap(rawMap);
+    }
+
+    private static int randomMask() {
+        return 2 + RANDOM.nextInt(248);
     }
 
     private static void embedMask(byte[] buf, int mask) {
@@ -157,25 +215,12 @@ public final class GameEnvelopeCodec {
                 | (b3 & 1);
     }
 
-    private static byte[] lz4FrameCompress(byte[] input) {
-        // 与 lz4js 对齐：独立块、默认 4MB 块大小、不附带 content checksum（标准 LZ4 Frame 均兼容）
-        FramedLZ4CompressorOutputStream.Parameters params = new FramedLZ4CompressorOutputStream.Parameters(
-                FramedLZ4CompressorOutputStream.BlockSize.M4, false, false, false);
-        ByteArrayOutputStream baos = new ByteArrayOutputStream(Math.max(64, input.length));
-        try (FramedLZ4CompressorOutputStream lz4Out = new FramedLZ4CompressorOutputStream(baos, params)) {
-            lz4Out.write(input);
-        } catch (IOException e) {
-            throw new IllegalStateException("LZ4 frame compression failed", e);
-        }
-        return baos.toByteArray();
-    }
-
-    private static byte[] lz4FrameDecompress(byte[] compressed) {
+    private static byte[] decompressFrame(byte[] compressed) {
         try (FramedLZ4CompressorInputStream lz4In = new FramedLZ4CompressorInputStream(
                 new ByteArrayInputStream(compressed))) {
             return lz4In.readAllBytes();
-        } catch (IOException e) {
-            throw new IllegalArgumentException("LZ4 frame decompression failed", e);
+        } catch (IOException | RuntimeException e) {
+            throw new ProtocolDecodeException("LZ4 frame decompression failed", e);
         }
     }
 }

@@ -86,4 +86,20 @@ describe('logBuffer', () => {
     expect(await first).toBe(false)
     expect(onUpdate).not.toHaveBeenCalled()
   })
+
+  it('can be seeded with logs already received from SSE so afterSeq continues from the latest seq', async () => {
+    const fetchLogs = vi
+      .fn<(afterSeq: number) => Promise<TaskLog[]>>()
+      .mockResolvedValueOnce([log(4)])
+    const updates: Array<number[]> = []
+    const poller = new IncrementalLogPoller({
+      fetchLogs,
+      onUpdate: (logs) => updates.push(logs.map((l) => l.seq ?? 0)),
+      initialLogs: [log(1), log(3)],
+    })
+    expect(poller.getLogs().map((l) => l.seq)).toEqual([1, 3])
+    await poller.pollOnce()
+    expect(fetchLogs.mock.calls.map((c) => c[0])).toEqual([3])
+    expect(updates).toEqual([[1, 3, 4]])
+  })
 })

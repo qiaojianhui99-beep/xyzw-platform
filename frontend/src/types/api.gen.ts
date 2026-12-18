@@ -514,7 +514,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 实时日志 SSE 骨架（Phase 5 实装；当前归属校验后返回 501） */
+        /** 实时日志 SSE（Bearer 鉴权；事件 id=seq，支持 Last-Event-ID 断线补齐） */
         get: operations["events"];
         put?: never;
         post?: never;
@@ -672,25 +672,25 @@ export interface components {
             object?: boolean;
             float?: boolean;
             number?: boolean;
-            binary?: boolean;
-            short?: boolean;
-            long?: boolean;
-            boolean?: boolean;
-            /** @deprecated */
-            textual?: boolean;
-            pojo?: boolean;
             string?: boolean;
+            boolean?: boolean;
+            short?: boolean;
+            binary?: boolean;
             double?: boolean;
             int?: boolean;
+            pojo?: boolean;
+            /** @deprecated */
+            textual?: boolean;
+            long?: boolean;
             missingNode?: boolean;
-            valueNode?: boolean;
-            container?: boolean;
-            floatingPointNumber?: boolean;
-            bigDecimal?: boolean;
             integralNumber?: boolean;
+            bigInteger?: boolean;
+            bigDecimal?: boolean;
+            valueNode?: boolean;
             /** @enum {string} */
             nodeType?: "ARRAY" | "BINARY" | "BOOLEAN" | "MISSING" | "NULL" | "NUMBER" | "OBJECT" | "POJO" | "STRING";
-            bigInteger?: boolean;
+            container?: boolean;
+            floatingPointNumber?: boolean;
             embeddedValue?: boolean;
         };
         UserStoragePutRequest: {
@@ -1066,6 +1066,10 @@ export interface components {
             message?: string;
             /** Format: date-time */
             createdAt?: string;
+        };
+        SseEmitter: {
+            /** Format: int64 */
+            timeout?: number;
         };
         ApiResponseListScheduledTaskView: {
             code?: string;
@@ -2043,8 +2047,12 @@ export interface operations {
     };
     events: {
         parameters: {
-            query?: never;
-            header?: never;
+            query?: {
+                afterSeq?: number;
+            };
+            header?: {
+                "Last-Event-ID"?: string;
+            };
             path: {
                 id: string;
             };
@@ -2058,7 +2066,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponseVoid"];
+                    "text/event-stream": components["schemas"]["SseEmitter"];
                 };
             };
         };

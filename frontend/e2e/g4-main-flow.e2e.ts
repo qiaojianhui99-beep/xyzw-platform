@@ -354,6 +354,20 @@ async function installG4MockBackend(context: BrowserContext) {
       return
     }
 
+    if (path === `/task-runs/${RUN_ID}/events` && method === 'GET') {
+      // Phase 5 P5-4：SSE 流式日志（文本一次性返回后正常结束，前端按 seq 去重展示）
+      const streamBody =
+        ':stream-open\n\n' +
+        'event:log\nid:1\ndata:{"id":1,"seq":1,"level":"INFO","message":"开始登录游戏","createdAt":"2026-12-17T00:00:00Z"}\n\n' +
+        'event:log\nid:2\ndata:{"id":2,"seq":2,"level":"INFO","message":"角色登录成功","createdAt":"2026-12-17T00:00:00Z"}\n\n'
+      await route.fulfill({
+        status: 200,
+        headers: { 'content-type': 'text/event-stream; charset=utf-8', 'x-accel-buffering': 'no' },
+        body: streamBody,
+      })
+      return
+    }
+
     if (path === `/task-runs/${RUN_ID}/logs` && method === 'GET') {
       const afterSeq = Number(url.searchParams.get('afterSeq') ?? '0')
       if (afterSeq === 0) {
@@ -601,6 +615,13 @@ test('G4 主流程：登录恢复、微信扫码、任务执行、云同步、�
   await expect(page).toHaveURL(new RegExp(`/tasks/runs/${RUN_ID}`))
   await expect(page.getByText('登录游戏', { exact: true })).toBeVisible()
   await expect(page.getByText('开始登录游戏')).toBeVisible()
+  await expect(page.getByText('角色登录成功')).toBeVisible()
+  const sseRequest = state.seen.find(
+    (request) => request.path === `/task-runs/${RUN_ID}/events` && request.method === 'GET',
+  )
+  expect(sseRequest).toBeTruthy()
+  expect(sseRequest?.authorization).toMatch(/^Bearer /)
+  expect(sseRequest?.path).not.toContain('token=')
 
   // 6. 个人设置：改密保持会话 + 云同步 409 冲突重试覆盖
   await page.goto('/settings')

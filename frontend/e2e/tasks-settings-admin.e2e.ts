@@ -192,6 +192,16 @@ test('任务模板校验/删除冲突、定时计划创建/分组快捷勾选/�
     await route.fallback()
   })
 
+  // SSE 不可用时前端必须降级到 2 秒增量轮询（P5-4）
+  let sseAttempts = 0
+  await context.route(`**/api/v1/task-runs/${RUN_ID}/events*`, async (route) => {
+    sseAttempts += 1
+    await route.fulfill({
+      status: 404,
+      json: fail('NOT_FOUND', 'SSE 不可用'),
+    })
+  })
+
   await context.route(`**/api/v1/task-runs/${RUN_ID}/logs*`, async (route) => {
     const afterSeq = Number(new URL(route.request().url()).searchParams.get('afterSeq') ?? '0')
     logCalls.push(afterSeq)
@@ -344,6 +354,7 @@ test('任务模板校验/删除冲突、定时计划创建/分组快捷勾选/�
   await expect(page.getByText('登录游戏', { exact: true })).toBeVisible()
   await expect(page.getByText('开始登录游戏')).toBeVisible()
   await expect(page.getByText('增量日志已到达')).toBeVisible({ timeout: 10_000 })
+  expect(sseAttempts).toBeGreaterThanOrEqual(1)
   expect(logCalls[0]).toBe(0)
   expect(logCalls).toContain(2)
 

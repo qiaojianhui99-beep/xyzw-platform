@@ -19,6 +19,7 @@
   <description>xyzw-helper-v2 backend parent</description>
 
   <modules>
+    <module>game-protocol</module>
     <module>app</module>
   </modules>
 

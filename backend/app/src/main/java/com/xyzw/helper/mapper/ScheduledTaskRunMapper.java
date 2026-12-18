@@ -67,4 +67,57 @@ public interface ScheduledTaskRunMapper extends BaseMapper<ScheduledTaskRunEntit
     @Update("UPDATE scheduled_task_runs SET status = 'TIMEOUT', finished_at = now() "
             + "WHERE id = #{id} AND status = 'RUNNING'")
     int timeout(@Param("id") UUID id);
+
+    /** 调度器幂等生成：同一 (task_id, scheduled_for) 已存在时跳过。 */
+    @Insert("""
+            INSERT INTO scheduled_task_runs (id, task_id, scheduled_for, status)
+            VALUES (#{id}, #{taskId}, #{scheduledFor}, 'PENDING')
+            ON CONFLICT (task_id, scheduled_for) DO NOTHING
+            """)
+    int insertRunIfAbsent(@Param("id") UUID id, @Param("taskId") UUID taskId,
+                          @Param("scheduledFor") OffsetDateTime scheduledFor);
+
+    @Select("SELECT max(scheduled_for) FROM scheduled_task_runs WHERE task_id = #{taskId}")
+    OffsetDateTime findMaxScheduledFor(@Param("taskId") UUID taskId);
+
+    /** Worker 领取：按 scheduled_for 先进先出，FOR UPDATE SKIP LOCKED 避免多 Worker 重复执行。 */
+    @Select("""
+            SELECT * FROM scheduled_task_runs
+            WHERE status = 'PENDING' AND scheduled_for <= #{now}
+            ORDER BY scheduled_for, id
+            FOR UPDATE SKIP LOCKED
+            LIMIT 1
+            """)
+    ScheduledTaskRunEntity lockNextClaimable(@Param("now") OffsetDateTime now);
+
+    @Select("SELECT * FROM scheduled_task_runs WHERE id = #{id}")
+    ScheduledTaskRunEntity findById(@Param("id") UUID id);
+
+    @Select("SELECT status, lease_owner FROM scheduled_task_runs WHERE id = #{id}")
+    ScheduledTaskRunEntity findStatusById(@Param("id") UUID id);
+
+    /** 续租：仅当前租约持有者且仍为 RUNNING 时生效。 */
+    @Update("""
+            UPDATE scheduled_task_runs SET lease_until = #{leaseUntil}
+            WHERE id = #{id} AND status = 'RUNNING' AND lease_owner = #{workerId}
+            """)
+    int renewLease(@Param("id") UUID id, @Param("workerId") String workerId,
+                   @Param("leaseUntil") OffsetDateTime leaseUntil);
+
+    /** 完成：仅当前租约持有者且仍为 RUNNING 时可写终态，防止被取消/超时后覆盖。 */
+    @Update("""
+            UPDATE scheduled_task_runs SET status = #{targetStatus}, finished_at = now()
+            WHERE id = #{id} AND status = 'RUNNING' AND lease_owner = #{workerId}
+            """)
+    int finishOwned(@Param("id") UUID id, @Param("workerId") String workerId,
+                    @Param("targetStatus") String targetStatus);
+
+    /** 租约过期回收候选：锁定仍为 RUNNING 且租约已过期的行。 */
+    @Select("""
+            SELECT * FROM scheduled_task_runs
+            WHERE status = 'RUNNING' AND lease_until < #{now}
+            ORDER BY lease_until, id
+            FOR UPDATE SKIP LOCKED
+            """)
+    List<ScheduledTaskRunEntity> lockExpiredRunning(@Param("now") OffsetDateTime now);
 }

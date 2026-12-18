@@ -14,6 +14,13 @@
   <name>xyzw-helper-app</name>
 
   <dependencies>
+    <!-- Phase 5 P5-1：游戏协议模块（BON 编解码、三通道封装、命令注册表） -->
+    <dependency>
+      <groupId>com.xyzw.helper</groupId>
+      <artifactId>game-protocol</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+
     <!-- S2 阶段①：基础 Web、监控、JDBC 与数据库驱动 -->
     <dependency>
       <groupId>org.springframework.boot</groupId>
@@ -88,13 +95,6 @@
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-validation</artifactId>
-    </dependency>
-
-    <!-- Phase 4 T1：纯 Java LZ4 Frame 编解码（与原版 lz4js lx 信封互通，无 JNI 依赖） -->
-    <dependency>
-      <groupId>org.apache.commons</groupId>
-      <artifactId>commons-compress</artifactId>
-      <version>1.28.0</version>
     </dependency>
 
     <dependency>

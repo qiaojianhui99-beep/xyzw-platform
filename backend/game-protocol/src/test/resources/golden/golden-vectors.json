@@ -1,0 +1,2199 @@
+{
+  "generatedFrom": "xyzw-helper/src/utils/bonProtocol.js + xyzwWebSocket.js (registerDefaultCommands)",
+  "fixedTime": 1700000000000,
+  "bonVectors": [
+    {
+      "name": "empty-object",
+      "value": {},
+      "hex": "0800"
+    },
+    {
+      "name": "scalars",
+      "value": {
+        "i": 42,
+        "neg": -7,
+        "zero": 0,
+        "yes": true,
+        "no": false,
+        "none": null,
+        "text": "hello",
+        "empty": ""
+      },
+      "hex": "0808050169012a00000005036e656701f9ffffff05047a65726f01000000000503796573060105026e6f060005046e6f6e6500050474657874050568656c6c6f0505656d7074790500"
+    },
+    {
+      "name": "strings-backref-and-unicode",
+      "value": {
+        "a": "repeat",
+        "b": "repeat",
+        "c": "中文😀",
+        "d": [
+          "repeat",
+          "中文😀"
+        ]
+      },
+      "hex": "080405016105067265706561740501626301050163050ae4b8ade69687f09f9880050164090263016304"
+    },
+    {
+      "name": "int64-and-double",
+      "value": {
+        "big": 1234567890123,
+        "smallDouble": 12.5,
+        "intDouble": 12,
+        "negBig": -9876543210
+      },
+      "hex": "0804050362696702cb04fb711f010000050b736d616c6c446f75626c650400000000000029400509696e74446f75626c65010c00000005066e65674269670216e94fb3fdffffff"
+    },
+    {
+      "name": "nested",
+      "value": {
+        "role": {
+          "id": 1001,
+          "server": 1000127,
+          "tags": [
+            "a",
+            1,
+            true,
+            null
+          ]
+        },
+        "list": [
+          1,
+          [
+            2,
+            [
+              3
+            ]
+          ]
+        ]
+      },
+      "hex": "08020504726f6c6508030502696401e9030000050673657276657201bf420f000504746167730904050161010100000006010005046c697374090201010000000902010200000009010103000000"
+    },
+    {
+      "name": "prototype-skip-underscore",
+      "value": {
+        "keep": 1,
+        "_skip": 2,
+        "also": {
+          "x": 3,
+          "_y": 4
+        }
+      },
+      "hex": "080205046b65657001010000000504616c736f08010501780103000000"
+    },
+    {
+      "name": "binary",
+      "kind": "binary",
+      "base64": "AAEC+v8=",
+      "hex": "0705000102faff"
+    },
+    {
+      "name": "datetime",
+      "kind": "datetime",
+      "millis": 1700000000000,
+      "hex": "0a0068e5cf8b010000"
+    }
+  ],
+  "lxVectors": [
+    {
+      "name": "login-serverlist",
+      "value": {
+        "cmd": "login_serverlist",
+        "platform": "hortor",
+        "platformExt": "mix",
+        "code": "wx_code_123"
+      },
+      "mask": 126,
+      "plainHex": "08040503636d6405106c6f67696e5f7365727665726c6973740508706c6174666f726d0506686f72746f72050b706c6174666f726d45787405036d69780504636f6465050b77785f636f64655f313233",
+      "hex": "706c37763e0ea1307e7e7e8a60767a7b7d1d131a7b6e1211191710210d1b0c081b0c12170d0a7b760e121f0a18110c137b7816110c0a110c7b756c7e8e723b060a7b7d1317067b7a1d111a1b7b750906211d111a1b214f4c4d7e7e7e7e"
+    },
+    {
+      "name": "login-authuser",
+      "value": {
+        "cmd": "login_authuser",
+        "uid": 1234567890123,
+        "serverId": 1000127,
+        "token": "repeat",
+        "extra": "repeat"
+      },
+      "mask": 126,
+      "plainHex": "08050503636d64050e6c6f67696e5f6175746875736572050375696402cb04fb711f0100000508736572766572496401bf420f000505746f6b656e0506726570656174050565787472616305",
+      "hex": "706c37763e0ea1327e7efe767b7b7d1d131a7b701211191710211f0b0a160b0d1b0c7b7d0b171a7cb57a850f617f7e7e7b760d1b0c081b0c371a7fc13c717e7b7b0a11151b107b780c1b0e1b1f0a7b7b1b060a0c1f1d7b7e7e7e7e"
+    },
+    {
+      "name": "long-payload",
+      "value": {
+        "cmd": "echo",
+        "items": [
+          {
+            "id": 0,
+            "name": "名字-0",
+            "ok": true
+          },
+          {
+            "id": 1,
+            "name": "名字-1",
+            "ok": false
+          },
+          {
+            "id": 2,
+            "name": "名字-2",
+            "ok": true
+          },
+          {
+            "id": 3,
+            "name": "名字-3",
+            "ok": false
+          },
+          {
+            "id": 4,
+            "name": "名字-4",
+            "ok": true
+          },
+          {
+            "id": 5,
+            "name": "名字-5",
+            "ok": false
+          },
+          {
+            "id": 6,
+            "name": "名字-6",
+            "ok": true
+          },
+          {
+            "id": 7,
+            "name": "名字-7",
+            "ok": false
+          },
+          {
+            "id": 8,
+            "name": "名字-8",
+            "ok": true
+          },
+          {
+            "id": 9,
+            "name": "名字-9",
+            "ok": false
+          },
+          {
+            "id": 10,
+            "name": "名字-10",
+            "ok": true
+          },
+          {
+            "id": 11,
+            "name": "名字-11",
+            "ok": false
+          },
+          {
+            "id": 12,
+            "name": "名字-12",
+            "ok": true
+          },
+          {
+            "id": 13,
+            "name": "名字-13",
+            "ok": false
+          },
+          {
+            "id": 14,
+            "name": "名字-14",
+            "ok": true
+          },
+          {
+            "id": 15,
+            "name": "名字-15",
+            "ok": false
+          },
+          {
+            "id": 16,
+            "name": "名字-16",
+            "ok": true
+          },
+          {
+            "id": 17,
+            "name": "名字-17",
+            "ok": false
+          },
+          {
+            "id": 18,
+            "name": "名字-18",
+            "ok": true
+          },
+          {
+            "id": 19,
+            "name": "名字-19",
+            "ok": false
+          },
+          {
+            "id": 20,
+            "name": "名字-20",
+            "ok": true
+          },
+          {
+            "id": 21,
+            "name": "名字-21",
+            "ok": false
+          },
+          {
+            "id": 22,
+            "name": "名字-22",
+            "ok": true
+          },
+          {
+            "id": 23,
+            "name": "名字-23",
+            "ok": false
+          },
+          {
+            "id": 24,
+            "name": "名字-24",
+            "ok": true
+          },
+          {
+            "id": 25,
+            "name": "名字-25",
+            "ok": false
+          },
+          {
+            "id": 26,
+            "name": "名字-26",
+            "ok": true
+          },
+          {
+            "id": 27,
+            "name": "名字-27",
+            "ok": false
+          },
+          {
+            "id": 28,
+            "name": "名字-28",
+            "ok": true
+          },
+          {
+            "id": 29,
+            "name": "名字-29",
+            "ok": false
+          },
+          {
+            "id": 30,
+            "name": "名字-30",
+            "ok": true
+          },
+          {
+            "id": 31,
+            "name": "名字-31",
+            "ok": false
+          },
+          {
+            "id": 32,
+            "name": "名字-32",
+            "ok": true
+          },
+          {
+            "id": 33,
+            "name": "名字-33",
+            "ok": false
+          },
+          {
+            "id": 34,
+            "name": "名字-34",
+            "ok": true
+          },
+          {
+            "id": 35,
+            "name": "名字-35",
+            "ok": false
+          },
+          {
+            "id": 36,
+            "name": "名字-36",
+            "ok": true
+          },
+          {
+            "id": 37,
+            "name": "名字-37",
+            "ok": false
+          },
+          {
+            "id": 38,
+            "name": "名字-38",
+            "ok": true
+          },
+          {
+            "id": 39,
+            "name": "名字-39",
+            "ok": false
+          },
+          {
+            "id": 40,
+            "name": "名字-40",
+            "ok": true
+          },
+          {
+            "id": 41,
+            "name": "名字-41",
+            "ok": false
+          },
+          {
+            "id": 42,
+            "name": "名字-42",
+            "ok": true
+          },
+          {
+            "id": 43,
+            "name": "名字-43",
+            "ok": false
+          },
+          {
+            "id": 44,
+            "name": "名字-44",
+            "ok": true
+          },
+          {
+            "id": 45,
+            "name": "名字-45",
+            "ok": false
+          },
+          {
+            "id": 46,
+            "name": "名字-46",
+            "ok": true
+          },
+          {
+            "id": 47,
+            "name": "名字-47",
+            "ok": false
+          },
+          {
+            "id": 48,
+            "name": "名字-48",
+            "ok": true
+          },
+          {
+            "id": 49,
+            "name": "名字-49",
+            "ok": false
+          },
+          {
+            "id": 50,
+            "name": "名字-50",
+            "ok": true
+          },
+          {
+            "id": 51,
+            "name": "名字-51",
+            "ok": false
+          },
+          {
+            "id": 52,
+            "name": "名字-52",
+            "ok": true
+          },
+          {
+            "id": 53,
+            "name": "名字-53",
+            "ok": false
+          },
+          {
+            "id": 54,
+            "name": "名字-54",
+            "ok": true
+          },
+          {
+            "id": 55,
+            "name": "名字-55",
+            "ok": false
+          },
+          {
+            "id": 56,
+            "name": "名字-56",
+            "ok": true
+          },
+          {
+            "id": 57,
+            "name": "名字-57",
+            "ok": false
+          },
+          {
+            "id": 58,
+            "name": "名字-58",
+            "ok": true
+          },
+          {
+            "id": 59,
+            "name": "名字-59",
+            "ok": false
+          },
+          {
+            "id": 60,
+            "name": "名字-60",
+            "ok": true
+          },
+          {
+            "id": 61,
+            "name": "名字-61",
+            "ok": false
+          },
+          {
+            "id": 62,
+            "name": "名字-62",
+            "ok": true
+          },
+          {
+            "id": 63,
+            "name": "名字-63",
+            "ok": false
+          }
+        ]
+      },
+      "mask": 126,
+      "plainHex": "08020503636d6405046563686f05056974656d730940080305026964010000000005046e616d650508e5908de5ad972d3005026f6b060108036303010100000063040508e5908de5ad972d316306060008036303010200000063040508e5908de5ad972d326306060108036303010300000063040508e5908de5ad972d336306060008036303010400000063040508e5908de5ad972d346306060108036303010500000063040508e5908de5ad972d356306060008036303010600000063040508e5908de5ad972d366306060108036303010700000063040508e5908de5ad972d376306060008036303010800000063040508e5908de5ad972d386306060108036303010900000063040508e5908de5ad972d396306060008036303010a00000063040509e5908de5ad972d31306306060108036303010b00000063040509e5908de5ad972d31316306060008036303010c00000063040509e5908de5ad972d31326306060108036303010d00000063040509e5908de5ad972d31336306060008036303010e00000063040509e5908de5ad972d31346306060108036303010f00000063040509e5908de5ad972d31356306060008036303011000000063040509e5908de5ad972d31366306060108036303011100000063040509e5908de5ad972d31376306060008036303011200000063040509e5908de5ad972d31386306060108036303011300000063040509e5908de5ad972d31396306060008036303011400000063040509e5908de5ad972d32306306060108036303011500000063040509e5908de5ad972d32316306060008036303011600000063040509e5908de5ad972d32326306060108036303011700000063040509e5908de5ad972d32336306060008036303011800000063040509e5908de5ad972d32346306060108036303011900000063040509e5908de5ad972d32356306060008036303011a00000063040509e5908de5ad972d32366306060108036303011b00000063040509e5908de5ad972d32376306060008036303011c00000063040509e5908de5ad972d32386306060108036303011d00000063040509e5908de5ad972d32396306060008036303011e00000063040509e5908de5ad972d33306306060108036303011f00000063040509e5908de5ad972d33316306060008036303012000000063040509e5908de5ad972d33326306060108036303012100000063040509e5908de5ad972d33336306060008036303012200000063040509e5908de5ad972d33346306060108036303012300000063040509e5908de5ad972d33356306060008036303012400000063040509e5908de5ad972d33366306060108036303012500000063040509e5908de5ad972d33376306060008036303012600000063040509e5908de5ad972d33386306060108036303012700000063040509e5908de5ad972d33396306060008036303012800000063040509e5908de5ad972d34306306060108036303012900000063040509e5908de5ad972d34316306060008036303012a00000063040509e5908de5ad972d34326306060108036303012b00000063040509e5908de5ad972d34336306060008036303012c00000063040509e5908de5ad972d34346306060108036303012d00000063040509e5908de5ad972d34356306060008036303012e00000063040509e5908de5ad972d34366306060108036303012f00000063040509e5908de5ad972d34376306060008036303013000000063040509e5908de5ad972d34386306060108036303013100000063040509e5908de5ad972d34396306060008036303013200000063040509e5908de5ad972d35306306060108036303013300000063040509e5908de5ad972d35316306060008036303013400000063040509e5908de5ad972d35326306060108036303013500000063040509e5908de5ad972d35336306060008036303013600000063040509e5908de5ad972d35346306060108036303013700000063040509e5908de5ad972d35356306060008036303013800000063040509e5908de5ad972d35366306060108036303013900000063040509e5908de5ad972d35376306060008036303013a00000063040509e5908de5ad972d35386306060108036303013b00000063040509e5908de5ad972d35396306060008036303013c00000063040509e5908de5ad972d36306306060108036303013d00000063040509e5908de5ad972d36316306060008036303013e00000063040509e5908de5ad972d36326306060108036303013f00000063040509e5908de5ad972d363363060600",
+      "hex": "706c37763e0ea1647c7e7e8e53767c7b7d1d131a7b7a1b1d16117b7b170a1b130d773e767d7b7c171a7f7e7e7e7e7b7a101f131b7b769beef39bd3e9534e7b7c1115787f767d1d7d7f5e7e5b1d7a657e2f4f1d78787e677e397c7e7e7e677e4d4c1d784c001a031900153332001a041900153432001a051900153532001a061900153632001a071900153732001a081900153832001a09190015393200120a19001309fc0025313033001b0b1a0006fc001b0c1a0006fd001b0d1a0006fe001b0e1a0006ff001b0f1a000600011b101a000601011b111a000602011b121a000603011b131a000604011a141a00163204011b151a000604011b161a000604011b171a000604011b181a000604011b191a000604011b1a1a000604011b1b1a000604011b1c1a000604011b1d1a000604011a1e1a00163304011b1f1a000604011b201a000604011b211a000604011b221a000604011b231a000604011b241a000604011b251a000604011b261a000604011b271a000604011a281a00163404011b291a000604011b2a1a000604011b2b1a000604011b2c1a000604011b2d1a000604011b2e1a000604011b2f1a000604011b301a000604011b311a000604011a321a00163504011b331a000604011b341a000604011b351a000604011b361a000604011b371a000604011b381a000604011b391a000604011b3a1a000604011b3b1a000604011a3c1a00163604011b3d1a000604011b3e1a000604011b3f1a0050336306060000000000"
+    }
+  ],
+  "xVectors": [
+    {
+      "name": "command-role_getroleinfo",
+      "cmd": "role_getroleinfo",
+      "ack": 3,
+      "seq": 7,
+      "time": 1700000000000,
+      "bodyKind": "bon",
+      "bodyHex": "0805050d636c69656e7456657273696f6e051a322e32312e322d666139313865313939373330313833342d77780509696e7669746555696401000000000508706c6174666f726d0506686f72746f72050b706c6174666f726d45787405036d697805057363656e650500",
+      "bodyJson": null,
+      "prefixHex": "ffffff3f",
+      "mask": 126,
+      "hex": "70789554767b7b7d1d131a7b6e0c11121b21191b0a0c11121b171018117b7d1f1d157f7d7e7e7e7b7d0d1b0f7f797e7e7e7b7a0a17131b7c7e169bb1f57f7e7e7b7a1c111a077914767b7b731d12171b100a281b0c0d1711107b644c504c4f504c53181f474f461b4f4747494d4e4f464d4a5309067b77171008170a1b2b171a7f7e7e7e7e7b760e121f0a18110c137b7816110c0a110c7b750e121f0a18110c133b060a7b7d1317067b7b0d1d1b101b7b7e"
+    },
+    {
+      "name": "command-system_getdatabundlever",
+      "cmd": "system_getdatabundlever",
+      "ack": 3,
+      "seq": 7,
+      "time": 1700000000000,
+      "bodyKind": "bon",
+      "bodyHex": "08010507697341756469740600",
+      "bodyJson": null,
+      "prefixHex": "ffffff3f",
+      "mask": 126,
+      "hex": "70789554767b7b7d1d131a7b690d070d0a1b1321191b0a1a1f0a1f1c0b101a121b081b0c7b7d1f1d157f7d7e7e7e7b7d0d1b0f7f797e7e7e7b7a0a17131b7c7e169bb1f57f7e7e7b7a1c111a077973767f7b79170d3f0b1a170a787e"
+    },
+    {
+      "name": "command-mail_getlist",
+      "cmd": "mail_getlist",
+      "ack": 3,
+      "seq": 7,
+      "time": 1700000000000,
+      "bodyKind": "bon",
+      "bodyHex": "0803050863617465676f7279090301000000000104000000010500000005066c61737449640100000000050473697a65013c000000",
+      "bodyJson": null,
+      "prefixHex": "ffffff3f",
+      "mask": 126,
+      "hex": "70789554767b7b7d1d131a7b72131f171221191b0a12170d0a7b7d1f1d157f7d7e7e7e7b7d0d1b0f7f797e7e7e7b7a0a17131b7c7e169bb1f57f7e7e7b7a1c111a07794b767d7b761d1f0a1b19110c07777d7f7e7e7e7e7f7a7e7e7e7f7b7e7e7e7b78121f0d0a371a7f7e7e7e7e7b7a0d17041b7f427e7e7e"
+    }
+  ],
+  "commandVectors": [
+    {
+      "cmd": "heart_beat",
+      "ack": 3,
+      "seq": 7,
+      "time": 1700000000000,
+      "params": {},
+      "rawCmd": "_sys/ack",
+      "bodyKind": "object",
+      "bodyHex": null,
+      "bodyJson": {},
+      "messagePlainHex": "08050503636d6405085f7379732f61636b050361636b010300000005037365710107000000050474696d65020068e5cf8b0100000504626f64790800",
+      "xHex": "70789554767b7b7d1d131a7b76210d070d511f1d157b7d1f1d157f7d7e7e7e7b7d0d1b0f7f797e7e7e7b7a0a17131b7c7e169bb1f57f7e7e7b7a1c111a07767e"
+    },
+    {
+      "cmd": "role_getroleinfo",
+      "ack": 3,
+      "seq": 7,
+      "time": 1700000000000,
+      "params": {},
+      "rawCmd": "role_getroleinfo",
+      "bodyKind": "bon",
+      "bodyHex": "0805050d636c69656e7456657273696f6e051a322e32312e322d666139313865313939373330313833342d77780509696e7669746555696401000000000508706c6174666f726d0506686f72746f72050b706c6174666f726d45787405036d697805057363656e650500",
+      "bodyJson": null,
+      "messagePlainHex": "08050503636d640510726f6c655f676574726f6c65696e666f050361636b010300000005037365710107000000050474696d65020068e5cf8b0100000504626f6479076a0805050d636c69656e7456657273696f6e051a322e32312e322d666139313865313939373330313833342d77780509696e7669746555696401000000000508706c6174666f726d0506686f72746f72050b706c6174666f726d45787405036d697805057363656e650500",
+      "xHex": "70789554767b7b7d1d131a7b6e0c11121b21191b0a0c11121b171018117b7d1f1d157f7d7e7e7e7b7d0d1b0f7f797e7e7e7b7a0a17131b7c7e169bb1f57f7e7e7b7a1c111a077914767b7b731d12171b100a281b0c0d1711107b644c504c4f504c53181f474f461b4f4747494d4e4f464d4a5309067b77171008170a1b2b171a7f7e7e7e7e7b760e121f0a18110c137b7816110c0a110c7b750e121f0a18110c133b060a7b7d1317067b7b0d1d1b101b7b7e"
+    },
+    {
+      "cmd": "system_getdatabundlever",
+      "ack": 3,
+      "seq": 7,
+      "time": 1700000000000,
+      "params": {},
+      "rawCmd": "system_getdatabundlever",
+      "bodyKind": "bon",
+      "bodyHex": "08010507697341756469740600",
+      "bodyJson": null,
+      "messagePlainHex": "08050503636d64051773797374656d5f6765746461746162756e646c65766572050361636b010300000005037365710107000000050474696d65020068e5cf8b0100000504626f6479070d08010507697341756469740600",
+      "xHex": "70789554767b7b7d1d131a7b690d070d0a1b1321191b0a1a1f0a1f1c0b101a121b081b0c7b7d1f1d157f7d7e7e7e7b7d0d1b0f7f797e7e7e7b7a0a17131b7c7e169bb1f57f7e7e7b7a1c111a077973767f7b79170d3f0b1a170a787e"
+    },
+    {
+      "cmd": "system_buygold",
+      "ack": 3,
+      "seq": 7,
+      "time": 1700000000000,
+      "params": {},
+      "rawCmd": "system_buygold",
+      "bodyKind": "bon",
+      "bodyHex": "080105066275794e756d0101000000",
+      "bodyJson": null,
+      "messagePlainHex": "08050503636d64050e73797374656d5f627579676f6c64050361636b010300000005037365710107000000050474696d65020068e5cf8b0100000504626f6479070f080105066275794e756d0101000000",
+      "xHex": "70789554767b7b7d1d131a7b700d070d0a1b13211c0b071911121a7b7d1f1d157f7d7e7e7e7b7d0d1b0f7f797e7e7e7b7a0a17131b7c7e169bb1f57f7e7e7b7a1c111a077971767f7b781c0b07300b137f7f7e7e7e"
+    },
+    {
+      "cmd": "system_signinreward",
+      "ack": 3,
+      "seq": 7,
+      "time": 1700000000000,
+      "params": {},
+      "rawCmd": "system_signinreward",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null,
+      "messagePlainHex": "08050503636d64051373797374656d5f7369676e696e726577617264050361636b010300000005037365710107000000050474696d65020068e5cf8b0100000504626f647907020800",
+      "xHex": "70789554767b7b7d1d131a7b6d0d070d0a1b13210d17191017100c1b091f0c1a7b7d1f1d157f7d7e7e7e7b7d0d1b0f7f797e7e7e7b7a0a17131b7c7e169bb1f57f7e7e7b7a1c111a07797c767e"
+    },
+    {
+      "cmd": "task_claimdailyreward",
+      "ack": 3,
+      "seq": 7,
+      "time": 1700000000000,
+      "params": {},
+      "rawCmd": "task_claimdailyreward",
+      "bodyKind": "bon",
+      "bodyHex": "0801050872657761726449640100000000",
+      "bodyJson": null,
+      "messagePlainHex": "08050503636d6405157461736b5f636c61696d6461696c79726577617264050361636b010300000005037365710107000000050474696d65020068e5cf8b0100000504626f647907110801050872657761726449640100000000",
+      "xHex": "70789554767b7b7d1d131a7b6b0a1f0d15211d121f17131a1f1712070c1b091f0c1a7b7d1f1d157f7d7e7e7e7b7d0d1b0f7f797e7e7e7b7a0a17131b7c7e169bb1f57f7e7e7b7a1c111a07796f767f7b760c1b091f0c1a371a7f7e7e7e7e"
+    },
+    {
+      "cmd": "mail_getlist",
+      "ack": 3,
+      "seq": 7,
+      "time": 1700000000000,
+      "params": {},
+      "rawCmd": "mail_getlist",
+      "bodyKind": "bon",
+      "bodyHex": "0803050863617465676f7279090301000000000104000000010500000005066c61737449640100000000050473697a65013c000000",
+      "bodyJson": null,
+      "messagePlainHex": "08050503636d64050c6d61696c5f6765746c697374050361636b010300000005037365710107000000050474696d65020068e5cf8b0100000504626f647907350803050863617465676f7279090301000000000104000000010500000005066c61737449640100000000050473697a65013c000000",
+      "xHex": "70789554767b7b7d1d131a7b72131f171221191b0a12170d0a7b7d1f1d157f7d7e7e7e7b7d0d1b0f7f797e7e7e7b7a0a17131b7c7e169bb1f57f7e7e7b7a1c111a07794b767d7b761d1f0a1b19110c07777d7f7e7e7e7e7f7a7e7e7e7f7b7e7e7e7b78121f0d0a371a7f7e7e7e7e7b7a0d17041b7f427e7e7e"
+    },
+    {
+      "cmd": "item_openbox",
+      "ack": 3,
+      "seq": 7,
+      "time": 1700000000000,
+      "params": {
+        "number": 3
+      },
+      "rawCmd": "item_openbox",
+      "bodyKind": "bon",
+      "bodyHex": "080205066974656d496401d107000005066e756d6265720103000000",
+      "bodyJson": null,
+      "messagePlainHex": "08050503636d64050c6974656d5f6f70656e626f78050361636b010300000005037365710107000000050474696d65020068e5cf8b0100000504626f6479071c080205066974656d496401d107000005066e756d6265720103000000",
+      "xHex": "70789554767b7b7d1d131a7b72170a1b1321110e1b101c11067b7d1f1d157f7d7e7e7e7b7d0d1b0f7f797e7e7e7b7a0a17131b7c7e169bb1f57f7e7e7b7a1c111a077962767c7b78170a1b13371a7faf797e7e7b78100b131c1b0c7f7d7e7e7e"
+    },
+    {
+      "cmd": "arena_getareatarget",
+      "ack": 3,
+      "seq": 7,
+      "time": 1700000000000,
+      "params": {
+        "refresh": true
+      },
+      "rawCmd": "arena_getareatarget",
+      "bodyKind": "bon",
+      "bodyHex": "08010507726566726573680601",
+      "bodyJson": null,
+      "messagePlainHex": "08050503636d6405136172656e615f67657461726561746172676574050361636b010300000005037365710107000000050474696d65020068e5cf8b0100000504626f6479070d08010507726566726573680601",
+      "xHex": "70789554767b7b7d1d131a7b6d1f0c1b101f21191b0a1f0c1b1f0a1f0c191b0a7b7d1f1d157f7d7e7e7e7b7d0d1b0f7f797e7e7e7b7a0a17131b7c7e169bb1f57f7e7e7b7a1c111a077973767f7b790c1b180c1b0d16787f"
+    },
+    {
+      "cmd": "store_goodslist",
+      "ack": 3,
+      "seq": 7,
+      "time": 1700000000000,
+      "params": {},
+      "rawCmd": "store_goodslist",
+      "bodyKind": "bon",
+      "bodyHex": "0801050773746f726549640101000000",
+      "bodyJson": null,
+      "messagePlainHex": "08050503636d64050f73746f72655f676f6f64736c697374050361636b010300000005037365710107000000050474696d65020068e5cf8b0100000504626f647907100801050773746f726549640101000000",
+      "xHex": "70789554767b7b7d1d131a7b710d0a110c1b211911111a0d12170d0a7b7d1f1d157f7d7e7e7e7b7d0d1b0f7f797e7e7e7b7a0a17131b7c7e169bb1f57f7e7e7b7a1c111a07796e767f7b790d0a110c1b371a7f7f7e7e7e"
+    },
+    {
+      "cmd": "hero_recruit",
+      "ack": 3,
+      "seq": 7,
+      "time": 1700000000000,
+      "params": {
+        "recruitNumber": 10
+      },
+      "rawCmd": "hero_recruit",
+      "bodyKind": "bon",
+      "bodyHex": "080305066279436c75620600050d726563727569744e756d626572010a000000050b72656372756974547970650103000000",
+      "bodyJson": null,
+      "messagePlainHex": "08050503636d64050c6865726f5f72656372756974050361636b010300000005037365710107000000050474696d65020068e5cf8b0100000504626f64790732080305066279436c75620600050d726563727569744e756d626572010a000000050b72656372756974547970650103000000",
+      "xHex": "70789554767b7b7d1d131a7b72161b0c11210c1b1d0c0b170a7b7d1f1d157f7d7e7e7e7b7d0d1b0f7f797e7e7e7b7a0a17131b7c7e169bb1f57f7e7e7b7a1c111a07794c767d7b781c073d120b1c787e7b730c1b1d0c0b170a300b131c1b0c7f747e7e7e7b750c1b1d0c0b170a2a070e1b7f7d7e7e7e"
+    },
+    {
+      "cmd": "friend_batch",
+      "ack": 3,
+      "seq": 7,
+      "time": 1700000000000,
+      "params": {
+        "friendId": 88
+      },
+      "rawCmd": "friend_batch",
+      "bodyKind": "bon",
+      "bodyHex": "08010508667269656e6449640158000000",
+      "bodyJson": null,
+      "messagePlainHex": "08050503636d64050c667269656e645f6261746368050361636b010300000005037365710107000000050474696d65020068e5cf8b0100000504626f6479071108010508667269656e6449640158000000",
+      "xHex": "70789554767b7b7d1d131a7b72180c171b101a211c1f0a1d167b7d1f1d157f7d7e7e7e7b7d0d1b0f7f797e7e7e7b7a0a17131b7c7e169bb1f57f7e7e7b7a1c111a07796f767f7b76180c171b101a371a7f267e7e7e"
+    },
+    {
+      "cmd": "fight_startareaarena",
+      "ack": 3,
+      "seq": 7,
+      "time": 1700000000000,
+      "params": {
+        "targetId": 9001,
+        "battleVersion": "bv-1"
+      },
+      "rawCmd": "fight_startareaarena",
+      "bodyKind": "bon",
+      "bodyHex": "0802050874617267657449640129230000050d626174746c6556657273696f6e050462762d31",
+      "bodyJson": null,
+      "messagePlainHex": "08050503636d64051466696768745f7374617274617265616172656e61050361636b010300000005037365710107000000050474696d65020068e5cf8b0100000504626f647907260802050874617267657449640129230000050d626174746c6556657273696f6e050462762d31",
+      "xHex": "70789554767b7b7d1d131a7b6a181719160a210d0a1f0c0a1f0c1b1f1f0c1b101f7b7d1f1d157f7d7e7e7e7b7d0d1b0f7f797e7e7e7b7a0a17131b7c7e169bb1f57f7e7e7b7a1c111a077958767c7b760a1f0c191b0a371a7f575d7e7e7b731c1f0a0a121b281b0c0d1711107b7a1c08534f"
+    },
+    {
+      "cmd": "fight_startpvp",
+      "ack": 3,
+      "seq": 7,
+      "time": 1700000000000,
+      "params": {
+        "battleVersion": "bv-2"
+      },
+      "rawCmd": "fight_startpvp",
+      "bodyKind": "bon",
+      "bodyHex": "0801050d626174746c6556657273696f6e050462762d32",
+      "bodyJson": null,
+      "messagePlainHex": "08050503636d64050e66696768745f7374617274707670050361636b010300000005037365710107000000050474696d65020068e5cf8b0100000504626f647907170801050d626174746c6556657273696f6e050462762d32",
+      "xHex": "70789554767b7b7d1d131a7b70181719160a210d0a1f0c0a0e080e7b7d1f1d157f7d7e7e7e7b7d0d1b0f7f797e7e7e7b7a0a17131b7c7e169bb1f57f7e7e7b7a1c111a077969767f7b731c1f0a0a121b281b0c0d1711107b7a1c08534c"
+    },
+    {
+      "cmd": "fight_level",
+      "ack": 3,
+      "seq": 7,
+      "time": 1700000000000,
+      "params": {
+        "level": 88,
+        "team": [
+          1,
+          2,
+          3
+        ],
+        "flag": true,
+        "win": 1
+      },
+      "rawCmd": "fight_level",
+      "bodyKind": "object",
+      "bodyHex": null,
+      "bodyJson": {
+        "level": 88,
+        "team": [
+          1,
+          2,
+          3
+        ],
+        "flag": true,
+        "win": 1
+      },
+      "messagePlainHex": "08050503636d64050b66696768745f6c6576656c050361636b010300000005037365710107000000050474696d65020068e5cf8b0100000504626f6479080405056c6576656c015800000005047465616d09030101000000010200000001030000000504666c61670601050377696e0101000000",
+      "xHex": "70789554767b7b7d1d131a7b75181719160a21121b081b127b7d1f1d157f7d7e7e7e7b7d0d1b0f7f797e7e7e7b7a0a17131b7c7e169bb1f57f7e7e7b7a1c111a07767a7b7b121b081b127f267e7e7e7b7a0a1b1f13777d7f7f7e7e7e7f7c7e7e7e7f7d7e7e7e7b7a18121f19787f7b7d0917107f7f7e7e7e"
+    },
+    {
+      "cmd": "bottlehelper_start",
+      "ack": 3,
+      "seq": 7,
+      "time": 1700000000000,
+      "params": {},
+      "rawCmd": "bottlehelper_start",
+      "bodyKind": "bon",
+      "bodyHex": "0801050a626f74746c655479706501ffffffff",
+      "bodyJson": null,
+      "messagePlainHex": "08050503636d640512626f74746c6568656c7065725f7374617274050361636b010300000005037365710107000000050474696d65020068e5cf8b0100000504626f647907130801050a626f74746c655479706501ffffffff",
+      "xHex": "70789554767b7b7d1d131a7b6c1c110a0a121b161b120e1b0c210d0a1f0c0a7b7d1f1d157f7d7e7e7e7b7d0d1b0f7f797e7e7e7b7a0a17131b7c7e169bb1f57f7e7e7b7a1c111a07796d767f7b741c110a0a121b2a070e1b7f81818181"
+    },
+    {
+      "cmd": "artifact_lottery",
+      "ack": 3,
+      "seq": 7,
+      "time": 1700000000000,
+      "params": {},
+      "rawCmd": "artifact_lottery",
+      "bodyKind": "bon",
+      "bodyHex": "0803050d6c6f74746572794e756d626572010100000005076e65774672656506010504747970650101000000",
+      "bodyJson": null,
+      "messagePlainHex": "08050503636d64051061727469666163745f6c6f7474657279050361636b010300000005037365710107000000050474696d65020068e5cf8b0100000504626f6479072c0803050d6c6f74746572794e756d626572010100000005076e65774672656506010504747970650101000000",
+      "xHex": "70789554767b7b7d1d131a7b6e1f0c0a17181f1d0a2112110a0a1b0c077b7d1f1d157f7d7e7e7e7b7d0d1b0f7f797e7e7e7b7a0a17131b7c7e169bb1f57f7e7e7b7a1c111a077952767d7b7312110a0a1b0c07300b131c1b0c7f7f7e7e7e7b79101b09380c1b1b787f7b7a0a070e1b7f7f7e7e7e"
+    },
+    {
+      "cmd": "club_getdefenserecord",
+      "ack": 3,
+      "seq": 7,
+      "time": 1700000000000,
+      "params": {
+        "targetId": 7
+      },
+      "rawCmd": "club_getdefenserecord",
+      "bodyKind": "bon",
+      "bodyHex": "0802050874617267657449640107000000050e74617267657449734d6972726f720600",
+      "bodyJson": null,
+      "messagePlainHex": "08050503636d640515636c75625f676574646566656e73657265636f7264050361636b010300000005037365710107000000050474696d65020068e5cf8b0100000504626f647907230802050874617267657449640107000000050e74617267657449734d6972726f720600",
+      "xHex": "70789554767b7b7d1d131a7b6b1d120b1c21191b0a1a1b181b100d1b0c1b1d110c1a7b7d1f1d157f7d7e7e7e7b7d0d1b0f7f797e7e7e7b7a0a17131b7c7e169bb1f57f7e7e7b7a1c111a07795d767c7b760a1f0c191b0a371a7f797e7e7e7b700a1f0c191b0a370d33170c0c110c787e"
+    },
+    {
+      "cmd": "equipment_quench",
+      "ack": 3,
+      "seq": 7,
+      "time": 1700000000000,
+      "params": {
+        "heroId": 5,
+        "part": 2,
+        "quenchId": 9,
+        "quenches": {
+          "1": 2
+        },
+        "seed": 123
+      },
+      "rawCmd": "equipment_quench",
+      "bodyKind": "bon",
+      "bodyHex": "080605066865726f49640105000000050470617274010200000005087175656e63684964010900000005087175656e6368657308010501310102000000050473656564017b000000050a736b69704f72616e67650600",
+      "bodyJson": null,
+      "messagePlainHex": "08050503636d64051065717569706d656e745f7175656e6368050361636b010300000005037365710107000000050474696d65020068e5cf8b0100000504626f64790756080605066865726f49640105000000050470617274010200000005087175656e63684964010900000005087175656e6368657308010501310102000000050473656564017b000000050a736b69704f72616e67650600",
+      "xHex": "70789554767b7b7d1d131a7b6e1b0f0b170e131b100a210f0b1b101d167b7d1f1d157f7d7e7e7e7b7d0d1b0f7f797e7e7e7b7a0a17131b7c7e169bb1f57f7e7e7b7a1c111a07792876787b78161b0c11371a7f7b7e7e7e7b7a0e1f0c0a7f7c7e7e7e7b760f0b1b101d16371a7f777e7e7e7b760f0b1b101d161b0d767f7b7f4f7f7c7e7e7e7b7a0d1b1b1a7f057e7e7e7b740d15170e310c1f10191b787e"
+    },
+    {
+      "cmd": "activity_get",
+      "ack": 3,
+      "seq": 7,
+      "time": 1700000000000,
+      "params": {
+        "actId": [
+          1,
+          2
+        ]
+      },
+      "rawCmd": "activity_get",
+      "bodyKind": "bon",
+      "bodyHex": "080105056163744964090201010000000102000000",
+      "bodyJson": null,
+      "messagePlainHex": "08050503636d64050c61637469766974795f676574050361636b010300000005037365710107000000050474696d65020068e5cf8b0100000504626f64790715080105056163744964090201010000000102000000",
+      "xHex": "70789554767b7b7d1d131a7b721f1d0a1708170a0721191b0a7b7d1f1d157f7d7e7e7e7b7d0d1b0f7f797e7e7e7b7a0a17131b7c7e169bb1f57f7e7e7b7a1c111a07796b767f7b7b1f1d0a371a777c7f7f7e7e7e7f7c7e7e7e"
+    },
+    {
+      "cmd": "apex_vote",
+      "ack": 3,
+      "seq": 7,
+      "time": 1700000000000,
+      "params": {
+        "round": 2,
+        "teamId": "team-a"
+      },
+      "rawCmd": "apex_vote",
+      "bodyKind": "bon",
+      "bodyHex": "08020505726f756e64010200000005067465616d496405067465616d2d61",
+      "bodyJson": null,
+      "messagePlainHex": "08050503636d640509617065785f766f7465050361636b010300000005037365710107000000050474696d65020068e5cf8b0100000504626f6479071e08020505726f756e64010200000005067465616d496405067465616d2d61",
+      "xHex": "70789554767b7b7d1d131a7b771f0e1b062108110a1b7b7d1f1d157f7d7e7e7e7b7d0d1b0f7f797e7e7e7b7a0a17131b7c7e169bb1f57f7e7e7b7a1c111a077960767c7b7b0c110b101a7f7c7e7e7e7b780a1b1f13371a7b780a1b1f13531f"
+    }
+  ],
+  "allCommands": [
+    {
+      "cmd": "heart_beat",
+      "rawCmd": "_sys/ack",
+      "bodyKind": "object",
+      "bodyHex": null,
+      "bodyJson": {}
+    },
+    {
+      "cmd": "role_getroleinfo",
+      "rawCmd": "role_getroleinfo",
+      "bodyKind": "bon",
+      "bodyHex": "0805050d636c69656e7456657273696f6e051a322e32312e322d666139313865313939373330313833342d77780509696e7669746555696401000000000508706c6174666f726d0506686f72746f72050b706c6174666f726d45787405036d697805057363656e650500",
+      "bodyJson": null
+    },
+    {
+      "cmd": "system_getdatabundlever",
+      "rawCmd": "system_getdatabundlever",
+      "bodyKind": "bon",
+      "bodyHex": "08010507697341756469740600",
+      "bodyJson": null
+    },
+    {
+      "cmd": "system_buygold",
+      "rawCmd": "system_buygold",
+      "bodyKind": "bon",
+      "bodyHex": "080105066275794e756d0101000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "system_claimhangupreward",
+      "rawCmd": "system_claimhangupreward",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "system_hangupupgrade",
+      "rawCmd": "system_hangupupgrade",
+      "bodyKind": "bon",
+      "bodyHex": "0801050a757067726164654e756d0101000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "system_signinreward",
+      "rawCmd": "system_signinreward",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "system_mysharecallback",
+      "rawCmd": "system_mysharecallback",
+      "bodyKind": "bon",
+      "bodyHex": "0802050f6973536b697053686172654361726406010504747970650102000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "system_custom",
+      "rawCmd": "system_custom",
+      "bodyKind": "bon",
+      "bodyHex": "080205036b65790500050576616c75650100000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "system_claimcdkreward",
+      "rawCmd": "system_claimcdkreward",
+      "bodyKind": "bon",
+      "bodyHex": "080205036b65790500050c706c6174666f726d5479706505026835",
+      "bodyJson": null
+    },
+    {
+      "cmd": "task_claimdailypoint",
+      "rawCmd": "task_claimdailypoint",
+      "bodyKind": "bon",
+      "bodyHex": "080105067461736b49640101000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "task_claimdailyreward",
+      "rawCmd": "task_claimdailyreward",
+      "bodyKind": "bon",
+      "bodyHex": "0801050872657761726449640100000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "task_claimweekreward",
+      "rawCmd": "task_claimweekreward",
+      "bodyKind": "bon",
+      "bodyHex": "0801050872657761726449640100000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "friend_batch",
+      "rawCmd": "friend_batch",
+      "bodyKind": "bon",
+      "bodyHex": "08010508667269656e6449640100000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "hero_recruit",
+      "rawCmd": "hero_recruit",
+      "bodyKind": "bon",
+      "bodyHex": "080305066279436c75620600050d726563727569744e756d6265720101000000050b72656372756974547970650103000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "item_openbox",
+      "rawCmd": "item_openbox",
+      "bodyKind": "bon",
+      "bodyHex": "080205066974656d496401d107000005066e756d626572010a000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "item_batchclaimboxpointreward",
+      "rawCmd": "item_batchclaimboxpointreward",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "item_openpack",
+      "rawCmd": "item_openpack",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "item_consume",
+      "rawCmd": "item_consume",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "rank_getserverrank",
+      "rawCmd": "rank_getserverrank",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "arena_startarea",
+      "rawCmd": "arena_startarea",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "fight_startlevel",
+      "rawCmd": "fight_startlevel",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "fight_calcleveltime",
+      "rawCmd": "fight_calcleveltime",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "fight_level",
+      "rawCmd": "fight_level",
+      "bodyKind": "object",
+      "bodyHex": null,
+      "bodyJson": {}
+    },
+    {
+      "cmd": "arena_getareatarget",
+      "rawCmd": "arena_getareatarget",
+      "bodyKind": "bon",
+      "bodyHex": "08010507726566726573680600",
+      "bodyJson": null
+    },
+    {
+      "cmd": "arena_getarearank",
+      "rawCmd": "arena_getarearank",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "store_goodslist",
+      "rawCmd": "store_goodslist",
+      "bodyKind": "bon",
+      "bodyHex": "0801050773746f726549640101000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "store_buy",
+      "rawCmd": "store_buy",
+      "bodyKind": "bon",
+      "bodyHex": "08010507676f6f647349640101000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "store_purchase",
+      "rawCmd": "store_purchase",
+      "bodyKind": "bon",
+      "bodyHex": "08010507676f6f647349640101000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "store_refresh",
+      "rawCmd": "store_refresh",
+      "bodyKind": "bon",
+      "bodyHex": "0801050773746f726549640101000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "store_getpurchase",
+      "rawCmd": "store_getpurchase",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "store_setpurchase",
+      "rawCmd": "store_setpurchase",
+      "bodyKind": "bon",
+      "bodyHex": "0802050b7075726368617365436e740101000000051070757263686173654974656d4c6973740900",
+      "bodyJson": null
+    },
+    {
+      "cmd": "store_getpurchasehistory",
+      "rawCmd": "store_getpurchasehistory",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legion_getinfo",
+      "rawCmd": "legion_getinfo",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legion_signin",
+      "rawCmd": "legion_signin",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legion_getwarrank",
+      "rawCmd": "legion_getwarrank",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legionwar_getdetails",
+      "rawCmd": "legionwar_getdetails",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legion_storebuygoods",
+      "rawCmd": "legion_storebuygoods",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legion_kickout",
+      "rawCmd": "legion_kickout",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legion_applylist",
+      "rawCmd": "legion_applylist",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legion_approveapply",
+      "rawCmd": "legion_approveapply",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legion_refuseapply",
+      "rawCmd": "legion_refuseapply",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legion_agree",
+      "rawCmd": "legion_agree",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legion_ignore",
+      "rawCmd": "legion_ignore",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legion_research",
+      "rawCmd": "legion_research",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legion_resetresearch",
+      "rawCmd": "legion_resetresearch",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legion_getinfobyid",
+      "rawCmd": "legion_getinfobyid",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legion_applyjoin",
+      "rawCmd": "legion_applyjoin",
+      "bodyKind": "bon",
+      "bodyHex": "080105086c6567696f6e49640100000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legion_getarearank",
+      "rawCmd": "legion_getarearank",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "saltroad_getsaltroadwartotalrank",
+      "rawCmd": "saltroad_getsaltroadwartotalrank",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legionwar_getgoldmonthwarrank",
+      "rawCmd": "legionwar_getgoldmonthwarrank",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legion_getopponent",
+      "rawCmd": "legion_getopponent",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "club_getinfo",
+      "rawCmd": "club_getinfo",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "club_gettargetteam",
+      "rawCmd": "club_gettargetteam",
+      "bodyKind": "bon",
+      "bodyHex": "0801050874617267657449640100000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "club_attack",
+      "rawCmd": "club_attack",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "club_attackmonster",
+      "rawCmd": "club_attackmonster",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "club_taskclaim",
+      "rawCmd": "club_taskclaim",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legion_getbattlefield",
+      "rawCmd": "legion_getbattlefield",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legion_claimpayloadtask",
+      "rawCmd": "legion_claimpayloadtask",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legion_claimpayloadtaskprogress",
+      "rawCmd": "legion_claimpayloadtaskprogress",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "saltroad_getwartype",
+      "rawCmd": "saltroad_getwartype",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "saltroad_getsaltroadwargrouprank",
+      "rawCmd": "saltroad_getsaltroadwargrouprank",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "league_getbattlefield",
+      "rawCmd": "league_getbattlefield",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legion_signup",
+      "rawCmd": "legion_signup",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "club_getattackrecord",
+      "rawCmd": "club_getattackrecord",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "club_getdefenserecord",
+      "rawCmd": "club_getdefenserecord",
+      "bodyKind": "bon",
+      "bodyHex": "0802050874617267657449640100000000050e74617267657449734d6972726f720600",
+      "bodyJson": null
+    },
+    {
+      "cmd": "club_getgrouprank",
+      "rawCmd": "club_getgrouprank",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "club_getrolerank",
+      "rawCmd": "club_getrolerank",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "mail_getlist",
+      "rawCmd": "mail_getlist",
+      "bodyKind": "bon",
+      "bodyHex": "0803050863617465676f7279090301000000000104000000010500000005066c61737449640100000000050473697a65013c000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "mail_claimallattachment",
+      "rawCmd": "mail_claimallattachment",
+      "bodyKind": "bon",
+      "bodyHex": "0801050863617465676f72790100000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "mail_getmtlinfo",
+      "rawCmd": "mail_getmtlinfo",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "mail_getmtlshortinfo",
+      "rawCmd": "mail_getmtlshortinfo",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "study_startgame",
+      "rawCmd": "study_startgame",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "study_answer",
+      "rawCmd": "study_answer",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "study_claimreward",
+      "rawCmd": "study_claimreward",
+      "bodyKind": "bon",
+      "bodyHex": "0801050872657761726449640101000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "fight_starttower",
+      "rawCmd": "fight_starttower",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "fight_startboss",
+      "rawCmd": "fight_startboss",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "fight_startlegionboss",
+      "rawCmd": "fight_startlegionboss",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "fight_startdungeon",
+      "rawCmd": "fight_startdungeon",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "fight_startpvp",
+      "rawCmd": "fight_startpvp",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "evotower_getinfo",
+      "rawCmd": "evotower_getinfo",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "evotower_fight",
+      "rawCmd": "evotower_fight",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "evotower_getlegionjoinmembers",
+      "rawCmd": "evotower_getlegionjoinmembers",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "evotower_readyfight",
+      "rawCmd": "evotower_readyfight",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "evotower_claimreward",
+      "rawCmd": "evotower_claimreward",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "mergebox_getinfo",
+      "rawCmd": "mergebox_getinfo",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "mergebox_claimfreeenergy",
+      "rawCmd": "mergebox_claimfreeenergy",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "mergebox_openbox",
+      "rawCmd": "mergebox_openbox",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "mergebox_automergeitem",
+      "rawCmd": "mergebox_automergeitem",
+      "bodyKind": "bon",
+      "bodyHex": "08010507616374547970650101000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "mergebox_mergeitem",
+      "rawCmd": "mergebox_mergeitem",
+      "bodyKind": "bon",
+      "bodyHex": "08010507616374547970650101000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "mergebox_claimcostprogress",
+      "rawCmd": "mergebox_claimcostprogress",
+      "bodyKind": "bon",
+      "bodyHex": "08010507616374547970650101000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "mergebox_claimmergeprogress",
+      "rawCmd": "mergebox_claimmergeprogress",
+      "bodyKind": "bon",
+      "bodyHex": "08010507616374547970650101000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "evotower_claimtask",
+      "rawCmd": "evotower_claimtask",
+      "bodyKind": "bon",
+      "bodyHex": "080105067461736b49640101000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "evotower_buyenergy",
+      "rawCmd": "evotower_buyenergy",
+      "bodyKind": "bon",
+      "bodyHex": "08010506656e657267790101000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "tower_buyenergy",
+      "rawCmd": "tower_buyenergy",
+      "bodyKind": "bon",
+      "bodyHex": "080105066275794e756d0101000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "bottlehelper_claim",
+      "rawCmd": "bottlehelper_claim",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "bottlehelper_start",
+      "rawCmd": "bottlehelper_start",
+      "bodyKind": "bon",
+      "bodyHex": "0801050a626f74746c655479706501ffffffff",
+      "bodyJson": null
+    },
+    {
+      "cmd": "bottlehelper_stop",
+      "rawCmd": "bottlehelper_stop",
+      "bodyKind": "bon",
+      "bodyHex": "0801050a626f74746c655479706501ffffffff",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legionmatch_rolesignup",
+      "rawCmd": "legionmatch_rolesignup",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legionmatch_signup",
+      "rawCmd": "legionmatch_signup",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legionmatch_getrank",
+      "rawCmd": "legionmatch_getrank",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legionmatch_getbattlerecord",
+      "rawCmd": "legionmatch_getbattlerecord",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "artifact_lottery",
+      "rawCmd": "artifact_lottery",
+      "bodyKind": "bon",
+      "bodyHex": "0803050d6c6f74746572794e756d626572010100000005076e65774672656506010504747970650101000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "artifact_exchange",
+      "rawCmd": "artifact_exchange",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "genie_sweep",
+      "rawCmd": "genie_sweep",
+      "bodyKind": "bon",
+      "bodyHex": "0801050767656e696549640101000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "genie_buysweep",
+      "rawCmd": "genie_buysweep",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "discount_claimreward",
+      "rawCmd": "discount_claimreward",
+      "bodyKind": "bon",
+      "bodyHex": "0801050a646973636f756e7449640101000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "collection_claimfreereward",
+      "rawCmd": "collection_claimfreereward",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "card_claimreward",
+      "rawCmd": "card_claimreward",
+      "bodyKind": "bon",
+      "bodyHex": "080105066361726449640101000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "tower_getinfo",
+      "rawCmd": "tower_getinfo",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "tower_claimreward",
+      "rawCmd": "tower_claimreward",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "presetteam_getinfo",
+      "rawCmd": "presetteam_getinfo",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "presetteam_setteam",
+      "rawCmd": "presetteam_setteam",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "presetteam_saveteam",
+      "rawCmd": "presetteam_saveteam",
+      "bodyKind": "bon",
+      "bodyHex": "080105067465616d49640101000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "role_gettargetteam",
+      "rawCmd": "role_gettargetteam",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "hero_exchange",
+      "rawCmd": "hero_exchange",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "hero_gointobattle",
+      "rawCmd": "hero_gointobattle",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "hero_gobackbattle",
+      "rawCmd": "hero_gobackbattle",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "artifact_load",
+      "rawCmd": "artifact_load",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "artifact_unload",
+      "rawCmd": "artifact_unload",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "lordweapon_changedefaultweapon",
+      "rawCmd": "lordweapon_changedefaultweapon",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "pearl_replaceskill",
+      "rawCmd": "pearl_replaceskill",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "pearl_exchangeskill",
+      "rawCmd": "pearl_exchangeskill",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "pearl_unloadskill",
+      "rawCmd": "pearl_unloadskill",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "hero_heroupgradelevel",
+      "rawCmd": "hero_heroupgradelevel",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "hero_heroupgradeorder",
+      "rawCmd": "hero_heroupgradeorder",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "hero_rebirth",
+      "rawCmd": "hero_rebirth",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "hero_heroupgradestar",
+      "rawCmd": "hero_heroupgradestar",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "book_upgrade",
+      "rawCmd": "book_upgrade",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "book_claimpointreward",
+      "rawCmd": "book_claimpointreward",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "rank_getroleinfo",
+      "rawCmd": "rank_getroleinfo",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "nightmare_getroleinfo",
+      "rawCmd": "nightmare_getroleinfo",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "dungeon_selecthero",
+      "rawCmd": "dungeon_selecthero",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "bosstower_gethelprank",
+      "rawCmd": "bosstower_gethelprank",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "dungeon_buymerchant",
+      "rawCmd": "dungeon_buymerchant",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "activity_get",
+      "rawCmd": "activity_get",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "activity_recyclewarorderrewardclaim",
+      "rawCmd": "activity_recyclewarorderrewardclaim",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "activity_warorderget",
+      "rawCmd": "activity_warorderget",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "activity_warordertaskclaim",
+      "rawCmd": "activity_warordertaskclaim",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "activity_warorderrewardclaim",
+      "rawCmd": "activity_warorderrewardclaim",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "activity_getlotteryinfo",
+      "rawCmd": "activity_getlotteryinfo",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "activity_lottery",
+      "rawCmd": "activity_lottery",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "activity_claimsignreward",
+      "rawCmd": "activity_claimsignreward",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "activity_commonbuygoods",
+      "rawCmd": "activity_commonbuygoods",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legion_getpayloadtask",
+      "rawCmd": "legion_getpayloadtask",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legion_getpayloadkillrecord",
+      "rawCmd": "legion_getpayloadkillrecord",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legion_getpayloadbf",
+      "rawCmd": "legion_getpayloadbf",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legion_getpayloadrecord",
+      "rawCmd": "legion_getpayloadrecord",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "warguess_getrank",
+      "rawCmd": "warguess_getrank",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "warguess_startguess",
+      "rawCmd": "warguess_startguess",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "warguess_getguesscoinreward",
+      "rawCmd": "warguess_getguesscoinreward",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legion_payloadsignup",
+      "rawCmd": "legion_payloadsignup",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "collection_goodslist",
+      "rawCmd": "collection_goodslist",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "gacha_drawreward",
+      "rawCmd": "gacha_drawreward",
+      "bodyKind": "bon",
+      "bodyHex": "080205036e756d01010000000507697347726f75700600",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legacy_getinfo",
+      "rawCmd": "legacy_getinfo",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legacy_claimhangup",
+      "rawCmd": "legacy_claimhangup",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legacy_gift_getlist",
+      "rawCmd": "legacy_gift_getlist",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legacy_gift_send",
+      "rawCmd": "legacy_gift_send",
+      "bodyKind": "bon",
+      "bodyHex": "0803050b726563697069656e744964010000000005066974656d4964010000000005087175616e746974790100000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legacy_gift_received",
+      "rawCmd": "legacy_gift_received",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "role_commitpassword",
+      "rawCmd": "role_commitpassword",
+      "bodyKind": "bon",
+      "bodyHex": "0802050870617373776f72640500050c70617373776f7264547970650101000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "legacy_sendgift",
+      "rawCmd": "legacy_sendgift",
+      "bodyKind": "bon",
+      "bodyHex": "080305076974656d436e740100000000050a6c6567616379554964730900050874617267657449640100000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "equipment_confirm",
+      "rawCmd": "equipment_confirm",
+      "bodyKind": "bon",
+      "bodyHex": "080405066865726f49640100000000050470617274010000000005087175656e63684964010000000005087175656e636865730800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "equipment_quench",
+      "rawCmd": "equipment_quench",
+      "bodyKind": "bon",
+      "bodyHex": "080605066865726f49640100000000050470617274010000000005087175656e63684964010000000005087175656e6368657308000504736565640100000000050a736b69704f72616e67650600",
+      "bodyJson": null
+    },
+    {
+      "cmd": "equipment_updatequenchlock",
+      "rawCmd": "equipment_updatequenchlock",
+      "bodyKind": "bon",
+      "bodyHex": "080405066865726f4964010000000005047061727401000000000504736c6f740100000000050869734c6f636b65640600",
+      "bodyJson": null
+    },
+    {
+      "cmd": "matchteam_getroleteaminfo",
+      "rawCmd": "matchteam_getroleteaminfo",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "bosstower_getinfo",
+      "rawCmd": "bosstower_getinfo",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "bosstower_startboss",
+      "rawCmd": "bosstower_startboss",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "bosstower_startbox",
+      "rawCmd": "bosstower_startbox",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "discount_getdiscountinfo",
+      "rawCmd": "discount_getdiscountinfo",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "towers_getinfo",
+      "rawCmd": "towers_getinfo",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "towers_start",
+      "rawCmd": "towers_start",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "towers_fight",
+      "rawCmd": "towers_fight",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "system_sendchatmessage",
+      "rawCmd": "system_sendchatmessage",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "saltcup26_getbetinfo",
+      "rawCmd": "saltcup26_getbetinfo",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "saltcup26_placebet",
+      "rawCmd": "saltcup26_placebet",
+      "bodyKind": "bon",
+      "bodyHex": "080205076d617463684964050005047069636b0100000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "activity_startactegame",
+      "rawCmd": "activity_startactegame",
+      "bodyKind": "bon",
+      "bodyHex": "0801050561637449640100000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "activity_actegamestageclaim",
+      "rawCmd": "activity_actegamestageclaim",
+      "bodyKind": "bon",
+      "bodyHex": "0801050561637449640100000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "apex_getroleinfo",
+      "rawCmd": "apex_getroleinfo",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "apex_getguesslist",
+      "rawCmd": "apex_getguesslist",
+      "bodyKind": "bon",
+      "bodyHex": "0802050a7363686564756c654964010000000005036964780100000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "apex_guess",
+      "rawCmd": "apex_guess",
+      "bodyKind": "bon",
+      "bodyHex": "080105067465616d49640500",
+      "bodyJson": null
+    },
+    {
+      "cmd": "apex_get64oppomap",
+      "rawCmd": "apex_get64oppomap",
+      "bodyKind": "bon",
+      "bodyHex": "0802050a7363686564756c6549640100000000050767726f757049640100000000",
+      "bodyJson": null
+    },
+    {
+      "cmd": "apex_getvotelist",
+      "rawCmd": "apex_getvotelist",
+      "bodyKind": "bon",
+      "bodyHex": "0800",
+      "bodyJson": null
+    },
+    {
+      "cmd": "apex_vote",
+      "rawCmd": "apex_vote",
+      "bodyKind": "bon",
+      "bodyHex": "08020505726f756e64010000000005067465616d49640500",
+      "bodyJson": null
+    },
+    {
+      "cmd": "fight_startareaarena",
+      "rawCmd": "fight_startareaarena",
+      "bodyKind": "bon",
+      "bodyHex": "0801050874617267657449640100000000",
+      "bodyJson": null
+    }
+  ],
+  "responseVectors": [
+    {
+      "name": "role_getroleinfo-x",
+      "cmd": "role_getroleinfo",
+      "channel": "x",
+      "bodyHex": "08040504726f6c6508040506726f6c65496401e90300000508736572766572496401bf420f0005046e616d65050ce592b8e9b1bce4b880e58fb70505706f77657201cd81010005056974656d73090208030502696401010000000505636f756e74010a0000006303050672657065617408036307010200000063080100000000630363090504636f6465010000000005026f6b0601",
+      "bodyData": {
+        "role": {
+          "roleId": 1001,
+          "serverId": 1000127,
+          "name": "咸鱼一号",
+          "power": 98765
+        },
+        "items": [
+          {
+            "id": 1,
+            "count": 10,
+            "name": "repeat"
+          },
+          {
+            "id": 2,
+            "count": 0,
+            "name": "repeat"
+          }
+        ],
+        "code": 0,
+        "ok": true
+      },
+      "messageHex": "7078955476797b7d1d131a7b6e0c11121b21191b0a0c11121b171018117b7a0c1b0d0e7f7f7e7e7e7b7d0d1b0f7f777e7e7e7b7d1f1d157f7e7e7e7e7b7a1d111a1b7f7e7e7e7e7b7a0a17131b7c7e169bb1f57f7e7e7b7a1c111a0779eb7f767a7b7a0c11121b767a7b780c11121b371a7f977d7e7e7b760d1b0c081b0c371a7fc13c717e7b7a101f131b7b729becc697cfc29ac6fe9bf1c97b7b0e11091b0c7fb3ff7f7e7b7b170a1b130d777c767d7b7c171a7f7f7e7e7e7b7b1d110b100a7f747e7e7e1d7d7b780c1b0e1b1f0a767d1d797f7c7e7e7e1d767f7e7e7e7e1d7d1d777b7a1d111a1b7f7e7e7e7e7b7c1115787f"
+    },
+    {
+      "name": "mail_getlist-x",
+      "cmd": "mail_getlist",
+      "channel": "x",
+      "bodyHex": "08040504726f6c6508040506726f6c65496401e90300000508736572766572496401bf420f0005046e616d65050ce592b8e9b1bce4b880e58fb70505706f77657201cd81010005056974656d73090208030502696401010000000505636f756e74010a0000006303050672657065617408036307010200000063080100000000630363090504636f6465010000000005026f6b0601",
+      "bodyData": {
+        "role": {
+          "roleId": 1001,
+          "serverId": 1000127,
+          "name": "咸鱼一号",
+          "power": 98765
+        },
+        "items": [
+          {
+            "id": 1,
+            "count": 10,
+            "name": "repeat"
+          },
+          {
+            "id": 2,
+            "count": 0,
+            "name": "repeat"
+          }
+        ],
+        "code": 0,
+        "ok": true
+      },
+      "messageHex": "7078955476797b7d1d131a7b72131f171221191b0a12170d0a7b7a0c1b0d0e7f7f7e7e7e7b7d0d1b0f7f777e7e7e7b7d1f1d157f7e7e7e7e7b7a1d111a1b7f7e7e7e7e7b7a0a17131b7c7e169bb1f57f7e7e7b7a1c111a0779eb7f767a7b7a0c11121b767a7b780c11121b371a7f977d7e7e7b760d1b0c081b0c371a7fc13c717e7b7a101f131b7b729becc697cfc29ac6fe9bf1c97b7b0e11091b0c7fb3ff7f7e7b7b170a1b130d777c767d7b7c171a7f7f7e7e7e7b7b1d110b100a7f747e7e7e1d7d7b780c1b0e1b1f0a767d1d797f7c7e7e7e1d767f7e7e7e7e1d7d1d777b7a1d111a1b7f7e7e7e7e7b7c1115787f"
+    },
+    {
+      "name": "role_getroleinfo-lx",
+      "cmd": "role_getroleinfo",
+      "channel": "lx",
+      "bodyHex": "08040504726f6c6508040506726f6c65496401e90300000508736572766572496401bf420f0005046e616d65050ce592b8e9b1bce4b880e58fb70505706f77657201cd81010005056974656d73090208030502696401010000000505636f756e74010a0000006303050672657065617408036307010200000063080100000000630363090504636f6465010000000005026f6b0601",
+      "bodyData": {
+        "role": {
+          "roleId": 1001,
+          "serverId": 1000127,
+          "name": "咸鱼一号",
+          "power": 98765
+        },
+        "items": [
+          {
+            "id": 1,
+            "count": 10,
+            "name": "repeat"
+          },
+          {
+            "id": 2,
+            "count": 0,
+            "name": "repeat"
+          }
+        ],
+        "code": 0,
+        "ok": true
+      },
+      "messageHex": "706c37763e0ea1a37e7e7e8e7c76797b7d1d131a7b6e0c11121b21191b0a767e8f79171018117b7a0c1b0d0e7f7f7e7e7e7b7d0d1b0f7f77747e4e1f1d156d7e0d7e7b7a1d111a1b757e8e750a17131b7c7e169bb1f57f7e7e7b7a1c111a0779eb7f767a05044e0040080405060800f236496401e90300000508736572766572496401bf420f0005046e616d65050ce592b8e9b1bce4b880e58fb70505706f77657201cd81010005056974656d7309020803050269649100f00c05636f756e74010a000000630305067265706561740803630701021300110898004863036309a70050026f6b060100000000"
+    }
+  ]
+}

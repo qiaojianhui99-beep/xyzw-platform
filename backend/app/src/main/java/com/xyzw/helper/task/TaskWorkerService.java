@@ -1,0 +1,290 @@
+package com.xyzw.helper.task;
+
+import com.xyzw.helper.mapper.ScheduledTaskMapper;
+import com.xyzw.helper.mapper.ScheduledTaskRunMapper;
+import com.xyzw.helper.mapper.ScheduledTaskTargetMapper;
+import com.xyzw.helper.mapper.TaskRunStepMapper;
+import com.xyzw.helper.mapper.TaskTemplateMapper;
+import com.xyzw.helper.model.entity.ScheduledTaskEntity;
+import com.xyzw.helper.model.entity.ScheduledTaskRunEntity;
+import com.xyzw.helper.model.entity.TaskRunStepEntity;
+import com.xyzw.helper.model.entity.TaskTemplateEntity;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
+
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Phase 5 Worker 执行核心：
+ * - 领取：FOR UPDATE SKIP LOCKED 保证多 Worker 不重复执行；
+ * - 执行：步骤计划 + 租约续期 + 步骤边界取消检查 + 步骤检查点；
+ * - UNKNOWN 保护：结果未知的步骤标 UNKNOWN 并终止 Run，不自动重发；
+ * - 租约回收：过期 RUNNING 标 TIMEOUT，运行中的步骤标 UNKNOWN。
+ */
+@Service
+public class TaskWorkerService {
+
+    private static final Logger log = LoggerFactory.getLogger(TaskWorkerService.class);
+
+    private final ScheduledTaskRunMapper runMapper;
+    private final ScheduledTaskMapper taskMapper;
+    private final TaskTemplateMapper templateMapper;
+    private final ScheduledTaskTargetMapper targetMapper;
+    private final TaskRunStepMapper stepMapper;
+    private final TaskLogWriter logWriter;
+    private final StepExecutor stepExecutor;
+    private final ObjectMapper objectMapper;
+    private final TaskWorkerProperties properties;
+
+    public TaskWorkerService(ScheduledTaskRunMapper runMapper, ScheduledTaskMapper taskMapper,
+                             TaskTemplateMapper templateMapper, ScheduledTaskTargetMapper targetMapper,
+                             TaskRunStepMapper stepMapper, TaskLogWriter logWriter,
+                             StepExecutor stepExecutor, ObjectMapper objectMapper,
+                             TaskWorkerProperties properties) {
+        this.runMapper = runMapper;
+        this.taskMapper = taskMapper;
+        this.templateMapper = templateMapper;
+        this.targetMapper = targetMapper;
+        this.stepMapper = stepMapper;
+        this.logWriter = logWriter;
+        this.stepExecutor = stepExecutor;
+        this.objectMapper = objectMapper;
+        this.properties = properties;
+    }
+
+    /** 事务内领取下一条到期的 PENDING Run：SELECT ... FOR UPDATE SKIP LOCKED + PENDING → RUNNING。 */
+    @Transactional
+    public ScheduledTaskRunEntity claimNext(String workerId) {
+        OffsetDateTime now = OffsetDateTime.now();
+        ScheduledTaskRunEntity candidate = runMapper.lockNextClaimable(now);
+        if (candidate == null) {
+            return null;
+        }
+        OffsetDateTime leaseUntil = now.plus(properties.getLeaseDuration());
+        if (runMapper.start(candidate.getId(), workerId, leaseUntil) != 1) {
+            return null;
+        }
+        return runMapper.findById(candidate.getId());
+    }
+
+    /** 领取并执行一条 Run，返回是否领取到任务（供轮询循环调用）。 */
+    public boolean runOnce(String workerId) {
+        ScheduledTaskRunEntity run = claimNext(workerId);
+        if (run == null) {
+            return false;
+        }
+        executeClaimedRun(run, workerId);
+        return true;
+    }
+
+    /** 执行已领取的 Run；任何异常都落到 FAILED，不向外抛出打断 Worker 循环。 */
+    public void executeClaimedRun(ScheduledTaskRunEntity run, String workerId) {
+        UUID runId = run.getId();
+        AtomicBoolean leaseActive = new AtomicBoolean(true);
+        ScheduledExecutorService renewer = startLeaseRenewer(runId, workerId, leaseActive);
+        try {
+            ScheduledTaskEntity task = taskMapper.findById(run.getTaskId());
+            if (task == null) {
+                logWriter.append(runId, "ERROR", "Scheduled task no longer exists");
+                finishOwned(runId, workerId, "FAILED");
+                return;
+            }
+            TaskTemplateEntity template = templateMapper.findOwnedById(task.getTemplateId(), task.getUserId());
+            if (template == null) {
+                logWriter.append(runId, "ERROR", "Task template no longer exists");
+                finishOwned(runId, workerId, "FAILED");
+                return;
+            }
+            List<StepDefinition> plan;
+            try {
+                plan = StepPlanner.plan(template.getKind(), template.getConfig(), objectMapper);
+            } catch (IllegalArgumentException e) {
+                logWriter.append(runId, "ERROR", "Invalid task template config: " + e.getMessage());
+                finishOwned(runId, workerId, "FAILED");
+                return;
+            }
+            int targetCount = targetMapper.findTokenIdsByTask(task.getId(), task.getUserId()).size();
+            logWriter.append(runId, "INFO", "Run started by worker " + workerId
+                    + " (steps=" + plan.size() + ", targets=" + targetCount + ")");
+
+            Map<Integer, TaskRunStepEntity> stepByNo = ensureSteps(runId, plan);
+            for (int i = 0; i < plan.size(); i++) {
+                int stepNo = i + 1;
+                StepDefinition definition = plan.get(i);
+                TaskRunStepEntity step = stepByNo.get(stepNo);
+
+                if (!isLeaseHeld(runId, workerId, leaseActive)) {
+                    handleInactiveRun(runId, workerId);
+                    return;
+                }
+                if (step != null && "SUCCEEDED".equals(step.getStatus())) {
+                    continue; // 检查点幂等：已成功步骤不重复执行
+                }
+                if (step != null && "UNKNOWN".equals(step.getStatus())) {
+                    logWriter.append(runId, "WARN", "Step " + stepNo + " (" + definition.name()
+                            + ") already UNKNOWN; refusing to replay");
+                    finishOwned(runId, workerId, "FAILED");
+                    return;
+                }
+                if (step != null) {
+                    stepMapper.markRunning(step.getId());
+                }
+
+                StepContext context = new StepContext(runId, task.getId(), task.getUserId(), stepNo,
+                        definition.name(), () -> leaseActive.get());
+                try {
+                    String summary = stepExecutor.execute(context, definition);
+                    writeStepResult(step, "SUCCEEDED", stepNo, definition.name());
+                    logWriter.append(runId, "INFO", "Step " + stepNo + " (" + definition.name() + ") succeeded: "
+                            + summary);
+                } catch (RunCanceledException e) {
+                    if (step != null) {
+                        writeStepResult(step, "CANCELED", stepNo, definition.name());
+                    }
+                    handleInactiveRun(runId, workerId);
+                    return;
+                } catch (StepUnknownResultException e) {
+                    writeStepResult(step, "UNKNOWN", stepNo, definition.name());
+                    logWriter.append(runId, "WARN", "Step " + stepNo + " (" + definition.name()
+                            + ") result UNKNOWN; not retrying: " + e.getMessage());
+                    finishOwned(runId, workerId, "FAILED");
+                    return;
+                } catch (StepExecutionException e) {
+                    writeStepResult(step, "FAILED", stepNo, definition.name());
+                    logWriter.append(runId, "ERROR", "Step " + stepNo + " (" + definition.name()
+                            + ") failed: " + e.getMessage());
+                    finishOwned(runId, workerId, "FAILED");
+                    return;
+                } catch (RuntimeException e) {
+                    writeStepResult(step, "FAILED", stepNo, definition.name());
+                    logWriter.append(runId, "ERROR", "Step " + stepNo + " (" + definition.name()
+                            + ") failed: internal error");
+                    finishOwned(runId, workerId, "FAILED");
+                    return;
+                }
+            }
+
+            if (!isLeaseHeld(runId, workerId, leaseActive)) {
+                handleInactiveRun(runId, workerId);
+                return;
+            }
+            logWriter.append(runId, "INFO", "Run finished: SUCCEEDED");
+            finishOwned(runId, workerId, "SUCCEEDED");
+        } catch (RuntimeException e) {
+            log.warn("Worker 执行 Run 异常 runId={}", runId, e);
+            try {
+                logWriter.append(runId, "ERROR", "Run failed: internal worker error");
+            } catch (RuntimeException ignored) {
+                // 数据库不可用时不掩盖原始失败
+            }
+            finishOwned(runId, workerId, "FAILED");
+        } finally {
+            renewer.shutdownNow();
+        }
+    }
+
+    /** 租约过期回收：RUNNING → TIMEOUT，并把运行中的步骤标为 UNKNOWN，防止盲目重发。 */
+    @Transactional
+    public int reclaimExpiredRuns(OffsetDateTime now) {
+        List<ScheduledTaskRunEntity> expired = runMapper.lockExpiredRunning(now);
+        int reclaimed = 0;
+        for (ScheduledTaskRunEntity run : expired) {
+            if (runMapper.timeout(run.getId()) == 1) {
+                stepMapper.markRunningStepsUnknown(run.getId());
+                logWriter.append(run.getId(), "WARN",
+                        "Run lease expired; marked TIMEOUT and running step UNKNOWN");
+                reclaimed++;
+            }
+        }
+        return reclaimed;
+    }
+
+    public boolean isLeaseHeld(UUID runId, String workerId) {
+        ScheduledTaskRunEntity current = runMapper.findStatusById(runId);
+        return current != null && "RUNNING".equals(current.getStatus())
+                && workerId.equals(current.getLeaseOwner());
+    }
+
+    private boolean isLeaseHeld(UUID runId, String workerId, AtomicBoolean leaseActive) {
+        if (!leaseActive.get()) {
+            return false;
+        }
+        return isLeaseHeld(runId, workerId);
+    }
+
+    private void handleInactiveRun(UUID runId, String workerId) {
+        ScheduledTaskRunEntity current = runMapper.findStatusById(runId);
+        if (current != null && "CANCELED".equals(current.getStatus())) {
+            stepMapper.cancelPendingSteps(runId);
+            logWriter.append(runId, "WARN", "Run canceled; stopped at step boundary");
+        } else {
+            logWriter.append(runId, "WARN", "Lease lost (status="
+                    + (current == null ? "missing" : current.getStatus()) + "); worker stopped");
+        }
+    }
+
+    private Map<Integer, TaskRunStepEntity> ensureSteps(UUID runId, List<StepDefinition> plan) {
+        for (int i = 0; i < plan.size(); i++) {
+            stepMapper.insertStepIfAbsent(UUID.randomUUID(), runId, i + 1, plan.get(i).name());
+        }
+        Map<Integer, TaskRunStepEntity> map = new HashMap<>();
+        for (TaskRunStepEntity step : stepMapper.findByRunId(runId)) {
+            map.put(step.getStepNo(), step);
+        }
+        return map;
+    }
+
+    private void writeStepResult(TaskRunStepEntity step, String status, int stepNo, String name) {
+        if (step == null) {
+            return;
+        }
+        Map<String, Object> checkpoint = new LinkedHashMap<>();
+        checkpoint.put("stepNo", stepNo);
+        checkpoint.put("name", name);
+        checkpoint.put("status", status);
+        checkpoint.put("finishedAt", Instant.now().toString());
+        try {
+            stepMapper.updateStatusAndCheckpoint(step.getId(), status,
+                    objectMapper.writeValueAsString(checkpoint));
+        } catch (RuntimeException e) {
+            log.warn("写入步骤检查点失败 runId={} stepNo={}", step.getRunId(), stepNo);
+        }
+    }
+
+    private void finishOwned(UUID runId, String workerId, String status) {
+        runMapper.finishOwned(runId, workerId, status);
+    }
+
+    private ScheduledExecutorService startLeaseRenewer(UUID runId, String workerId, AtomicBoolean leaseActive) {
+        ScheduledExecutorService renewer = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread thread = new Thread(r, "task-lease-" + runId);
+            thread.setDaemon(true);
+            return thread;
+        });
+        long leaseMs = Math.max(300, properties.getLeaseDuration().toMillis());
+        long intervalMs = Math.max(100, leaseMs / 3);
+        renewer.scheduleAtFixedRate(() -> {
+            try {
+                int updated = runMapper.renewLease(runId, workerId,
+                        OffsetDateTime.now().plus(properties.getLeaseDuration()));
+                leaseActive.set(updated == 1);
+            } catch (RuntimeException e) {
+                log.warn("租约续期异常 runId={}", runId);
+            }
+        }, intervalMs, intervalMs, TimeUnit.MILLISECONDS);
+        return renewer;
+    }
+}

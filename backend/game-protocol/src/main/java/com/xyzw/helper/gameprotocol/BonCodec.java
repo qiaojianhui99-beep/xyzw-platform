@@ -1,6 +1,9 @@
-package com.xyzw.helper.integration.wechat;
+package com.xyzw.helper.gameprotocol;
 
 import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -10,8 +13,11 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * BON (Binary Object Notation) 编解码器（对齐原版 bonProtocol.js）。
- * 每次 encode/decode 均使用独立缓冲区与字符串表，完全线程安全。
+ * BON (Binary Object Notation) 编解码器（对齐旧版 src/utils/bonProtocol.js）。
+ * 每次 encode/decode 使用独立缓冲区与字符串表，完全线程安全。
+ *
+ * <p>编号与 JS Number 语义对齐：int32 范围整数编码为 INT32；超出 int32 的整数（含整数值 Double）
+ * 编码为 INT64；非整数 Double 编码为 FLOAT64。</p>
  */
 public final class BonCodec {
 
@@ -37,11 +43,21 @@ public final class BonCodec {
         return encoder.toByteArray();
     }
 
+    /**
+     * 解码一个 BON 值；空输入抛 ProtocolDecodeException（旧版会返回 null，这里作为坏帧拒绝）。
+     * 要求整个字节数组恰好被一个 BON 值消费，拒绝截断、未知标记、非法回引与尾随垃圾。
+     */
     public static Object decode(byte[] bytes) {
         if (bytes == null || bytes.length == 0) {
-            return null;
+            throw new ProtocolDecodeException("Empty BON payload");
         }
-        return new Decoder(bytes).decodeValue();
+        Decoder decoder = new Decoder(bytes);
+        Object value = decoder.decodeValue();
+        if (decoder.pos != bytes.length) {
+            throw new ProtocolDecodeException(
+                    "Trailing bytes after BON value: " + (bytes.length - decoder.pos));
+        }
+        return value;
     }
 
     private static final class Encoder {
@@ -59,15 +75,13 @@ public final class BonCodec {
                 return;
             }
             if (value instanceof Integer || value instanceof Short || value instanceof Byte) {
-                out.write(TAG_INT32);
-                writeInt32(((Number) value).intValue());
+                writeInt32Value(((Number) value).intValue());
                 return;
             }
             if (value instanceof Long l) {
                 long v = l;
                 if (v >= Integer.MIN_VALUE && v <= Integer.MAX_VALUE) {
-                    out.write(TAG_INT32);
-                    writeInt32((int) v);
+                    writeInt32Value((int) v);
                 } else {
                     out.write(TAG_INT64);
                     writeInt64(v);
@@ -81,9 +95,13 @@ public final class BonCodec {
             }
             if (value instanceof Double d) {
                 double v = d;
-                if (Double.isFinite(v) && Math.floor(v) == v && v >= Integer.MIN_VALUE && v <= Integer.MAX_VALUE) {
-                    out.write(TAG_INT32);
-                    writeInt32((int) v);
+                if (isInt32Integral(v)) {
+                    writeInt32Value((int) v);
+                } else if (Double.isFinite(v) && Math.floor(v) == v
+                        && v >= -9007199254740992d && v <= 9007199254740992d) {
+                    // JS encodeNumber: 整数超出 int32 走 encodeLong(INT64)
+                    out.write(TAG_INT64);
+                    writeInt64((long) v);
                 } else {
                     out.write(TAG_FLOAT64);
                     writeInt64(Double.doubleToRawLongBits(v));
@@ -137,6 +155,16 @@ public final class BonCodec {
             throw new IllegalArgumentException("Unsupported BON value type: " + value.getClass().getName());
         }
 
+        private void writeInt32Value(int v) {
+            out.write(TAG_INT32);
+            writeInt32(v);
+        }
+
+        private static boolean isInt32Integral(double v) {
+            return Double.isFinite(v) && Math.floor(v) == v
+                    && v >= Integer.MIN_VALUE && v <= Integer.MAX_VALUE;
+        }
+
         private void encodeString(String s) {
             Integer existing = strMap.get(s);
             if (existing != null) {
@@ -187,9 +215,6 @@ public final class BonCodec {
         }
 
         Object decodeValue() {
-            if (pos >= data.length) {
-                return null;
-            }
             int tag = readUInt8();
             return switch (tag) {
                 case TAG_NULL -> null;
@@ -202,18 +227,27 @@ public final class BonCodec {
                     strArr.add(s);
                     yield s;
                 }
-                case TAG_BOOLEAN -> readUInt8() == 1;
+                case TAG_BOOLEAN -> {
+                    int b = readUInt8();
+                    yield b == 1;
+                }
                 case TAG_BINARY -> {
                     int len = read7BitInt();
-                    byte[] copy = new byte[len];
+                    if (len < 0) {
+                        throw new ProtocolDecodeException("Negative BON binary length");
+                    }
                     ensureAvailable(len);
+                    byte[] copy = new byte[len];
                     System.arraycopy(data, pos, copy, 0, len);
                     pos += len;
                     yield copy;
                 }
                 case TAG_MAP -> {
                     int count = read7BitInt();
-                    Map<Object, Object> map = new LinkedHashMap<>(count);
+                    if (count < 0 || count > data.length) {
+                        throw new ProtocolDecodeException("Invalid BON map size: " + count);
+                    }
+                    Map<Object, Object> map = new LinkedHashMap<>(Math.min(count, 1024));
                     for (int i = 0; i < count; i++) {
                         Object k = decodeValue();
                         Object v = decodeValue();
@@ -223,7 +257,10 @@ public final class BonCodec {
                 }
                 case TAG_ARRAY -> {
                     int len = read7BitInt();
-                    List<Object> list = new ArrayList<>(len);
+                    if (len < 0 || len > data.length) {
+                        throw new ProtocolDecodeException("Invalid BON array size: " + len);
+                    }
+                    List<Object> list = new ArrayList<>(Math.min(len, 1024));
                     for (int i = 0; i < len; i++) {
                         list.add(decodeValue());
                     }
@@ -233,17 +270,17 @@ public final class BonCodec {
                 case TAG_STRING_REF -> {
                     int idx = read7BitInt();
                     if (idx < 0 || idx >= strArr.size()) {
-                        throw new IllegalArgumentException("Invalid BON string ref index: " + idx);
+                        throw new ProtocolDecodeException("Invalid BON string ref index: " + idx);
                     }
                     yield strArr.get(idx);
                 }
-                default -> null;
+                default -> throw new ProtocolDecodeException("Unknown BON tag: " + tag);
             };
         }
 
         private void ensureAvailable(int n) {
-            if (n < 0 || pos + n > data.length) {
-                throw new IllegalArgumentException("Unexpected end of BON stream");
+            if (n < 0 || n > data.length - pos) {
+                throw new ProtocolDecodeException("Unexpected end of BON stream");
             }
         }
 
@@ -274,7 +311,7 @@ public final class BonCodec {
             int b;
             do {
                 if (count++ >= 5) {
-                    throw new IllegalArgumentException("Format_Bad7BitInt32");
+                    throw new ProtocolDecodeException("Format_Bad7BitInt32");
                 }
                 b = readUInt8();
                 value |= (b & 0x7F) << shift;
@@ -289,9 +326,18 @@ public final class BonCodec {
                 return "";
             }
             ensureAvailable(len);
-            String s = new String(data, pos, len, StandardCharsets.UTF_8);
+            byte[] slice = new byte[len];
+            System.arraycopy(data, pos, slice, 0, len);
             pos += len;
-            return s;
+            try {
+                return StandardCharsets.UTF_8.newDecoder()
+                        .onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT)
+                        .decode(ByteBuffer.wrap(slice))
+                        .toString();
+            } catch (CharacterCodingException e) {
+                throw new ProtocolDecodeException("Invalid UTF-8 in BON string", e);
+            }
         }
     }
 }

@@ -2,6 +2,7 @@ package com.xyzw.helper.integration.wechat;
 
 import com.xyzw.helper.common.ErrorCode;
 import com.xyzw.helper.exception.BusinessException;
+import com.xyzw.helper.gameprotocol.GameEnvelopeCodec;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;

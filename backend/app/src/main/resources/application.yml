@@ -33,6 +33,14 @@ xyzw:
   token:
     # Token 保险箱主密钥：Base64 32 字节，生产必须经环境变量注入
     master-key: ${XYZW_TOKEN_MASTER_KEY:}
+  worker:
+    # API 进程默认关闭后台 Worker；Worker 进程通过 XYZW_WORKER_ENABLED=true 或 worker profile 开启
+    enabled: ${XYZW_WORKER_ENABLED:false}
+    worker-id: ${XYZW_WORKER_ID:}
+    poll-interval: 1s
+    scheduler-interval: 30s
+    lease-duration: 30s
+    max-catch-up-per-task: 100
 
 mybatis-flex:
   type-handlers-package: com.xyzw.helper.persistence

@@ -51,4 +51,10 @@ public interface ScheduledTaskMapper extends BaseMapper<ScheduledTaskEntity> {
 
     @Select("SELECT count(*) FROM scheduled_tasks WHERE template_id = #{templateId}")
     long countByTemplateId(@Param("templateId") UUID templateId);
+
+    @Select("SELECT * FROM scheduled_tasks WHERE status = 'ENABLED' ORDER BY id")
+    List<ScheduledTaskEntity> findEnabled();
+
+    @Select("SELECT * FROM scheduled_tasks WHERE id = #{id}")
+    ScheduledTaskEntity findById(@Param("id") UUID id);
 }

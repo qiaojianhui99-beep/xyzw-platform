@@ -53,6 +53,8 @@ export interface LogPollerOptions {
   onUpdate: (logs: TaskLog[]) => void
   isHidden?: () => boolean
   maxEntries?: number
+  /** 降级轮询时承接 SSE 已收到的日志，确保 afterSeq 从最新 seq 继续。 */
+  initialLogs?: readonly TaskLog[]
 }
 
 /**
@@ -70,6 +72,9 @@ export class IncrementalLogPoller {
 
   constructor(options: LogPollerOptions) {
     this.options = options
+    if (options.initialLogs && options.initialLogs.length > 0) {
+      this.logs = mergeLogs([], options.initialLogs, options.maxEntries ?? MAX_LOG_ENTRIES)
+    }
   }
 
   getLogs(): TaskLog[] {
