@@ -1,6 +1,7 @@
 package com.xyzw.helper.web;
 
 import com.xyzw.helper.gameprotocol.BonCodec;
+import com.xyzw.helper.integration.game.OfficialConfigFetcher;
 import com.xyzw.helper.gameprotocol.Channel;
 import com.xyzw.helper.gameprotocol.GameEnvelopeCodec;
 import com.xyzw.helper.gameprotocol.GameMessage;
@@ -22,7 +23,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -48,6 +52,7 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
@@ -58,7 +63,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -74,9 +81,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Testcontainers
+@Import(GameSessionAndWorkerIntegrationTest.TestConfig.class)
 class GameSessionAndWorkerIntegrationTest {
 
     private static final String AUTH = "Authorization";
+    private static final List<String> CONFIG_FETCH_VERSIONS = new CopyOnWriteArrayList<>();
+    private static final Map<String, Object> TEST_OFFICIAL_CONFIG = buildOfficialConfig();
 
     @Container
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine");
@@ -115,6 +125,7 @@ class GameSessionAndWorkerIntegrationTest {
         registry.add("xyzw.game.heartbeat-interval", () -> "250ms");
         registry.add("xyzw.game.command-delay", () -> "10ms");
         registry.add("xyzw.game.max-concurrent-sessions", () -> "2");
+        registry.add("xyzw.worker.lease-duration", () -> "900ms");
     }
 
     @Autowired MockMvc mvc;
@@ -137,6 +148,7 @@ class GameSessionAndWorkerIntegrationTest {
             connection.serverCommands().flushDb();
         }
         wsServer.reset();
+        CONFIG_FETCH_VERSIONS.clear();
     }
 
     @Test
@@ -272,6 +284,444 @@ class GameSessionAndWorkerIntegrationTest {
         assertFalse(allLogs.contains("wx-fatal-secret-token-112233"));
     }
 
+    @Test
+    void invalidOfficialConfigVersionStopsBeforeAnyGameWrite() throws Exception {
+        UserEntity alice = createUser("alice_bad_bundle");
+        UUID tokenId = insertEncryptedToken(alice, "坏配置号", "{\"token\":\"wx-bad-config-secret\"}");
+        wsServer.configVersion = "../not-allowed";
+        String config = """
+                {
+                  "share": true, "friendGold": false, "buyGold": false, "freeRecruit": false,
+                  "claimHangUp": false, "claimBottle": false, "openBox": false,
+                  "blackMarket": false, "claimCollection": false, "clubSignIn": false, "claimMail": false,
+                  "arenaEnable": false, "bossTimes": 0, "dailyBossTimes": 0,
+                  "claimDailyTaskPoints": false, "claimDailyPointRewards": false, "claimWeeklyPointRewards": false
+                }
+                """;
+        UUID runId = createRoutineRun(alice, tokenId, config);
+
+        assertTrue(workerService.runOnce("worker-game-bad-config"));
+        assertEquals("FAILED", runMapper.findById(runId).getStatus());
+        assertEquals("FAILED", stepMapper.findByRunId(runId).get(0).getStatus());
+        assertTrue(CONFIG_FETCH_VERSIONS.isEmpty(), "非法版本号不得触发 CDN 请求");
+        assertTrue(wsServer.receivedMessages.stream().anyMatch(m -> "system_getdatabundlever".equals(m.cmd())));
+        assertTrue(wsServer.receivedMessages.stream().noneMatch(m -> "role_getroleinfo".equals(m.cmd())));
+        assertTrue(wsServer.receivedMessages.stream().noneMatch(m -> "system_mysharecallback".equals(m.cmd())));
+    }
+    @Test
+    void dailyRoutineUsesOfficialConfigForServerProgressSupplementsAndRewards() throws Exception {
+        UserEntity alice = createUser("alice_daily_closure");
+        String secret = "wx-daily-closure-secret-445566";
+        UUID tokenId = insertEncryptedToken(alice, "日常闭环号",
+                "{\"token\":\"" + secret + "\"}");
+        Map<String, Object> complete = new LinkedHashMap<>();
+        complete.put("2", -1);
+        complete.put("3", -1);
+        complete.put("4", -1);
+        complete.put("5", -1);
+        complete.put("6", 1);
+        complete.put("7", -1);
+        complete.put("12", -1);
+        complete.put("13", 1);
+        complete.put("14", -1);
+        wsServer.configVersion = "test-daily-closure-v1";
+        wsServer.dailyComplete = complete;
+        wsServer.dailyPoint = 40L;
+        wsServer.dailyReward = new LinkedHashMap<>(Map.of("1", true));
+        wsServer.weekPoint = 60L;
+        wsServer.weekReward = new LinkedHashMap<>();
+        String config = """
+                {
+                  "share": true,
+                  "friendGold": false,
+                  "buyGold": true,
+                  "buyGoldTimes": 3,
+                  "freeRecruit": false,
+                  "claimHangUp": false,
+                  "claimBottle": false,
+                  "openBox": false,
+                  "blackMarket": false,
+                  "claimCollection": false,
+                  "clubSignIn": false,
+                  "claimMail": false,
+                  "arenaEnable": false,
+                  "bossTimes": 0,
+                  "dailyBossTimes": 0,
+                  "claimDailyTaskPoints": true,
+                  "claimDailyPointRewards": true,
+                  "claimWeeklyPointRewards": true
+                }
+                """;
+        UUID runId = createRoutineRun(alice, tokenId, config);
+
+        assertTrue(workerService.runOnce("worker-game-daily-closure"));
+        assertEquals("SUCCEEDED", runMapper.findById(runId).getStatus());
+        assertEquals("SUCCEEDED", stepMapper.findByRunId(runId).get(0).getStatus());
+        assertEquals(List.of("test-daily-closure-v1"), CONFIG_FETCH_VERSIONS);
+
+        List<GameMessage> commands = wsServer.receivedMessages.stream()
+                .filter(m -> !"_sys/ack".equals(m.cmd())).toList();
+        assertTrue(commands.stream().anyMatch(m -> "system_getdatabundlever".equals(m.cmd())));
+        Map<String, Object> bundleParams = commandBody(commands.stream()
+                .filter(m -> "system_getdatabundlever".equals(m.cmd())).findFirst().orElseThrow());
+        assertEquals(false, bundleParams.get("isAudit"));
+
+        assertEquals(0, commands.stream().filter(m -> "system_mysharecallback".equals(m.cmd())).count(),
+                "已领任务 -1 必须跳过补差");
+        assertEquals(2, commands.stream().filter(m -> "system_buygold".equals(m.cmd())).count(),
+                "点金进度 1/3 且上限 3 时应只补 2 次");
+        assertTrue(commands.stream().noneMatch(m -> "fight_startareaarena".equals(m.cmd())),
+                "已完成待领的竞技场任务不应重复战斗");
+
+        List<Integer> claimedTasks = commands.stream()
+                .filter(m -> "task_claimdailypoint".equals(m.cmd()))
+                .map(m -> ((Number) commandBody(m).get("taskId")).intValue()).toList();
+        assertEquals(List.of(113), claimedTasks);
+        List<Integer> dailyRewards = commands.stream()
+                .filter(m -> "task_claimdailyreward".equals(m.cmd()))
+                .map(m -> ((Number) commandBody(m).get("rewardId")).intValue()).toList();
+        assertEquals(List.of(2), dailyRewards);
+        List<Integer> weeklyRewards = commands.stream()
+                .filter(m -> "task_claimweekreward".equals(m.cmd()))
+                .map(m -> ((Number) commandBody(m).get("rewardId")).intValue()).toList();
+        assertEquals(List.of(1), weeklyRewards);
+
+        String logs = allLogs(runId);
+        assertTrue(logs.contains("官方任务配置就绪 version=test-daily-closure-v1"), logs);
+        assertTrue(logs.contains("服务端日常状态"), logs);
+        assertFalse(logs.contains(secret), "任务日志严禁泄露游戏凭据明文");
+        assertPersistenceHasNoCredentialLeak(secret);
+    }
+
+    @Test
+    void arenaSwitchesToFormationUsesExtractedTargetAndRestoresOriginal() throws Exception {
+        UserEntity alice = createUser("alice_arena");
+        String secret = "wx-arena-secret-778899";
+        UUID tokenId = insertEncryptedToken(alice, "竞技场号", "{\"token\":\"" + secret + "\"}");
+        wsServer.serverResponseTimeMs = serverMillis(10, 0);
+        wsServer.dailyComplete = new LinkedHashMap<>(Map.of("13", 0));
+        wsServer.items = new LinkedHashMap<>(Map.of("1007", Map.of("quantity", 3)));
+        wsServer.presetTeamId = 1;
+        wsServer.arenaTargetBody = Map.of("rankList", List.of(Map.of("roleId", "7001", "id", 7002)));
+        String config = """
+                {
+                  "share": false, "friendGold": false, "buyGold": false, "freeRecruit": false,
+                  "claimHangUp": false, "claimBottle": false, "openBox": false,
+                  "blackMarket": false, "claimCollection": false, "clubSignIn": false, "claimMail": false,
+                  "arenaEnable": true, "arenaFormation": 2, "arenaMaxBattles": 2,
+                  "bossTimes": 0, "dailyBossTimes": 0,
+                  "claimDailyTaskPoints": false, "claimDailyPointRewards": false, "claimWeeklyPointRewards": false
+                }
+                """;
+        UUID runId = createRoutineRun(alice, tokenId, config);
+
+        assertTrue(workerService.runOnce("worker-game-arena"));
+        assertEquals("SUCCEEDED", runMapper.findById(runId).getStatus());
+        assertEquals(List.of(2L, 1L), saveteamTargets(wsServer));
+
+        List<String> commandNames = wsServer.receivedMessages.stream()
+                .filter(m -> !"_sys/ack".equals(m.cmd())).map(GameMessage::cmd).toList();
+        int switchIndex = commandNames.indexOf("presetteam_saveteam");
+        int arenaStartIndex = commandNames.indexOf("arena_startarea");
+        int targetIndex = commandNames.indexOf("arena_getareatarget");
+        int fightIndex = commandNames.indexOf("fight_startareaarena");
+        int restoreIndex = commandNames.lastIndexOf("presetteam_saveteam");
+        assertTrue(switchIndex >= 0 && switchIndex < arenaStartIndex
+                && arenaStartIndex < targetIndex && targetIndex < fightIndex && fightIndex < restoreIndex,
+                commandNames.toString());
+
+        GameMessage targetCommand = wsServer.receivedMessages.stream()
+                .filter(m -> "arena_getareatarget".equals(m.cmd())).findFirst().orElseThrow();
+        assertEquals(false, commandBody(targetCommand).get("refresh"));
+        GameMessage fightCommand = wsServer.receivedMessages.stream()
+                .filter(m -> "fight_startareaarena".equals(m.cmd())).findFirst().orElseThrow();
+        assertEquals(7001L, ((Number) commandBody(fightCommand).get("targetId")).longValue());
+        assertEquals(1, wsServer.receivedMessages.stream()
+                .filter(m -> "fight_startareaarena".equals(m.cmd())).count(), "剩余次数 1 时只战斗一次");
+        assertFalse(allLogs(runId).contains(secret));
+    }
+
+    @Test
+    void arenaSkipsWhenServerTimeOutsideWindow() throws Exception {
+        UserEntity alice = createUser("alice_arena_closed");
+        UUID tokenId = insertEncryptedToken(alice, "竞技场时间号", "{\"token\":\"wx-arena-time-secret\"}");
+        wsServer.serverResponseTimeMs = serverMillis(22, 0);
+        wsServer.dailyComplete = new LinkedHashMap<>(Map.of("13", 0));
+        wsServer.items = new LinkedHashMap<>(Map.of("1007", Map.of("quantity", 3)));
+        String config = """
+                {
+                  "share": false, "friendGold": false, "buyGold": false, "freeRecruit": false,
+                  "claimHangUp": false, "claimBottle": false, "openBox": false,
+                  "blackMarket": false, "claimCollection": false, "clubSignIn": false, "claimMail": false,
+                  "arenaEnable": true, "arenaFormation": 2, "arenaMaxBattles": 3,
+                  "bossTimes": 0, "dailyBossTimes": 0,
+                  "claimDailyTaskPoints": false, "claimDailyPointRewards": false, "claimWeeklyPointRewards": false
+                }
+                """;
+        UUID runId = createRoutineRun(alice, tokenId, config);
+
+        assertTrue(workerService.runOnce("worker-game-arena-closed"));
+        assertEquals("SUCCEEDED", runMapper.findById(runId).getStatus());
+        assertTrue(wsServer.receivedMessages.stream().noneMatch(m -> "arena_startarea".equals(m.cmd())));
+        assertTrue(wsServer.receivedMessages.stream().noneMatch(m -> "presetteam_saveteam".equals(m.cmd())));
+        assertTrue(allLogs(runId).contains("不在竞技场开放窗口"));
+    }
+
+    @Test
+    void formationLookupRetriesOnceThenSkipsArenaWithoutUsingCache() throws Exception {
+        UserEntity alice = createUser("alice_formation_missing");
+        UUID tokenId = insertEncryptedToken(alice, "阵容缺失号", "{\"token\":\"wx-formation-secret\"}");
+        wsServer.dailyComplete = new LinkedHashMap<>(Map.of("13", 0));
+        wsServer.items = new LinkedHashMap<>(Map.of("1007", Map.of("quantity", 3)));
+        wsServer.presetTeamPayload = Map.of("presetTeamInfo", Map.of("1", Map.of("teamId", 1)));
+        String config = """
+                {
+                  "share": false, "friendGold": false, "buyGold": false, "freeRecruit": false,
+                  "claimHangUp": false, "claimBottle": false, "openBox": false,
+                  "blackMarket": false, "claimCollection": false, "clubSignIn": false, "claimMail": false,
+                  "arenaEnable": true, "arenaFormation": 2, "arenaMaxBattles": 3,
+                  "bossTimes": 0, "dailyBossTimes": 0,
+                  "claimDailyTaskPoints": false, "claimDailyPointRewards": false, "claimWeeklyPointRewards": false
+                }
+                """;
+        UUID runId = createRoutineRun(alice, tokenId, config);
+
+        assertTrue(workerService.runOnce("worker-game-formation-missing"));
+        assertEquals("SUCCEEDED", runMapper.findById(runId).getStatus());
+        assertEquals(2, wsServer.receivedMessages.stream()
+                .filter(m -> "presetteam_getinfo".equals(m.cmd())).count());
+        assertTrue(wsServer.receivedMessages.stream().noneMatch(m -> "presetteam_saveteam".equals(m.cmd())));
+        assertTrue(wsServer.receivedMessages.stream().noneMatch(m -> "arena_startarea".equals(m.cmd())));
+        assertTrue(allLogs(runId).contains("重试后仍无法确认当前阵容"));
+    }
+    @Test
+    void bossesUseServerRemainingAndDailyTimeMapThenRestoreFormation() throws Exception {
+        UserEntity alice = createUser("alice_bosses");
+        UUID tokenId = insertEncryptedToken(alice, "BOSS号", "{\"token\":\"wx-boss-secret-556677\"}");
+        long sundayLocal = OffsetDateTime.of(2026, 12, 20, 0, 0, 0, 0, ZoneOffset.ofHours(8))
+                .toEpochSecond();
+        wsServer.dailyTime = sundayLocal;
+        wsServer.statistics = new LinkedHashMap<>(Map.of("legion:boss", 2));
+        wsServer.statisticsTime = new LinkedHashMap<>(Map.of("legion:boss", sundayLocal + 100));
+        wsServer.presetTeamId = 1;
+        String config = """
+                {
+                  "share": false, "friendGold": false, "buyGold": false, "freeRecruit": false,
+                  "claimHangUp": false, "claimBottle": false, "openBox": false,
+                  "blackMarket": false, "claimCollection": false, "clubSignIn": false, "claimMail": false,
+                  "arenaEnable": false, "bossTimes": 4, "bossFormation": 2, "dailyBossTimes": 2,
+                  "claimDailyTaskPoints": false, "claimDailyPointRewards": false, "claimWeeklyPointRewards": false
+                }
+                """;
+        UUID runId = createRoutineRun(alice, tokenId, config);
+
+        assertTrue(workerService.runOnce("worker-game-bosses"));
+        assertEquals("SUCCEEDED", runMapper.findById(runId).getStatus());
+        assertEquals(List.of(2L, 1L), saveteamTargets(wsServer));
+        assertEquals(2, wsServer.receivedMessages.stream()
+                .filter(m -> "fight_startlegionboss".equals(m.cmd())).count(),
+                "bossTimes=4 且今日已有 2 次时只补 2 次");
+        List<GameMessage> dailyBosses = wsServer.receivedMessages.stream()
+                .filter(m -> "fight_startboss".equals(m.cmd())).toList();
+        assertEquals(2, dailyBosses.size());
+        assertTrue(dailyBosses.stream().allMatch(m ->
+                ((Number) commandBody(m).get("bossId")).intValue() == 9904), "周日应映射 9904");
+    }
+
+    @Test
+    void businessFailureInsideArenaStillRestoresFormationOnce() throws Exception {
+        UserEntity alice = createUser("alice_arena_failure");
+        UUID tokenId = insertEncryptedToken(alice, "竞技场失败号", "{\"token\":\"wx-arena-fail-secret\"}");
+        wsServer.dailyComplete = new LinkedHashMap<>(Map.of("13", 0));
+        wsServer.items = new LinkedHashMap<>(Map.of("1007", Map.of("quantity", 3)));
+        wsServer.errorCodeByCmd.put("fight_startareaarena", 200760);
+        String config = """
+                {
+                  "share": false, "friendGold": false, "buyGold": false, "freeRecruit": false,
+                  "claimHangUp": false, "claimBottle": false, "openBox": false,
+                  "blackMarket": false, "claimCollection": false, "clubSignIn": false, "claimMail": false,
+                  "arenaEnable": true, "arenaFormation": 2, "arenaMaxBattles": 3,
+                  "bossTimes": 0, "dailyBossTimes": 0,
+                  "claimDailyTaskPoints": false, "claimDailyPointRewards": false, "claimWeeklyPointRewards": false
+                }
+                """;
+        UUID runId = createRoutineRun(alice, tokenId, config);
+
+        assertTrue(workerService.runOnce("worker-game-arena-failure"));
+        assertEquals("FAILED", runMapper.findById(runId).getStatus());
+        assertEquals("FAILED", stepMapper.findByRunId(runId).get(0).getStatus());
+        assertEquals(List.of(2L, 1L), saveteamTargets(wsServer));
+        assertEquals(1, wsServer.receivedMessages.stream()
+                .filter(m -> "fight_startareaarena".equals(m.cmd())).count());
+        assertTrue(allLogs(runId).contains("200760"));
+    }
+
+    @Test
+    void restoreFailurePreventsStepFromBeingMarkedSucceeded() throws Exception {
+        UserEntity alice = createUser("alice_restore_failure");
+        UUID tokenId = insertEncryptedToken(alice, "恢复失败号", "{\"token\":\"wx-restore-fail-secret\"}");
+        wsServer.dailyComplete = new LinkedHashMap<>(Map.of("13", 0));
+        wsServer.items = new LinkedHashMap<>(Map.of("1007", Map.of("quantity", 3)));
+        wsServer.saveteamErrorByTeamId.put(1, 200330);
+        String config = """
+                {
+                  "share": false, "friendGold": false, "buyGold": false, "freeRecruit": false,
+                  "claimHangUp": false, "claimBottle": false, "openBox": false,
+                  "blackMarket": false, "claimCollection": false, "clubSignIn": false, "claimMail": false,
+                  "arenaEnable": true, "arenaFormation": 2, "arenaMaxBattles": 3,
+                  "bossTimes": 0, "dailyBossTimes": 0,
+                  "claimDailyTaskPoints": false, "claimDailyPointRewards": false, "claimWeeklyPointRewards": false
+                }
+                """;
+        UUID runId = createRoutineRun(alice, tokenId, config);
+
+        assertTrue(workerService.runOnce("worker-game-restore-failure"));
+        assertEquals("FAILED", runMapper.findById(runId).getStatus());
+        assertEquals("FAILED", stepMapper.findByRunId(runId).get(0).getStatus());
+        assertEquals(List.of(2L, 1L), saveteamTargets(wsServer));
+        assertTrue(allLogs(runId).contains("formationRestore=failed"));
+    }
+
+    @Test
+    void cancellationDuringArenaStillRestoresFormation() throws Exception {
+        UserEntity alice = createUser("alice_arena_cancel");
+        UUID tokenId = insertEncryptedToken(alice, "竞技场取消号", "{\"token\":\"wx-arena-cancel-secret\"}");
+        wsServer.dailyComplete = new LinkedHashMap<>(Map.of("13", 0));
+        wsServer.items = new LinkedHashMap<>(Map.of("1007", Map.of("quantity", 3)));
+        String config = """
+                {
+                  "share": false, "friendGold": false, "buyGold": false, "freeRecruit": false,
+                  "claimHangUp": false, "claimBottle": false, "openBox": false,
+                  "blackMarket": false, "claimCollection": false, "clubSignIn": false, "claimMail": false,
+                  "arenaEnable": true, "arenaFormation": 2, "arenaMaxBattles": 1,
+                  "bossTimes": 0, "dailyBossTimes": 0,
+                  "claimDailyTaskPoints": false, "claimDailyPointRewards": false, "claimWeeklyPointRewards": false
+                }
+                """;
+        UUID runId = createRoutineRun(alice, tokenId, config);
+        wsServer.commandHook = cmd -> {
+            if ("fight_startareaarena".equals(cmd)) {
+                jdbc.update("UPDATE scheduled_task_runs SET status = 'CANCELED' WHERE id = ?", runId);
+                try {
+                    Thread.sleep(550);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
+
+        assertTrue(workerService.runOnce("worker-game-arena-cancel"));
+        assertEquals("CANCELED", runMapper.findById(runId).getStatus());
+        assertEquals("CANCELED", stepMapper.findByRunId(runId).get(0).getStatus());
+        assertEquals(List.of(2L, 1L), saveteamTargets(wsServer));
+        assertEquals(1, wsServer.receivedMessages.stream()
+                .filter(m -> "fight_startareaarena".equals(m.cmd())).count());
+    }
+
+    @Test
+    void unknownArenaTimeoutStillRestoresFormationWithoutResendingBattle() throws Exception {
+        UserEntity alice = createUser("alice_arena_unknown");
+        UUID tokenId = insertEncryptedToken(alice, "竞技场未知号", "{\"token\":\"wx-arena-unknown-secret\"}");
+        wsServer.dailyComplete = new LinkedHashMap<>(Map.of("13", 0));
+        wsServer.items = new LinkedHashMap<>(Map.of("1007", Map.of("quantity", 3)));
+        wsServer.dropResponseForCmd = "fight_startareaarena";
+        String config = """
+                {
+                  "share": false, "friendGold": false, "buyGold": false, "freeRecruit": false,
+                  "claimHangUp": false, "claimBottle": false, "openBox": false,
+                  "blackMarket": false, "claimCollection": false, "clubSignIn": false, "claimMail": false,
+                  "arenaEnable": true, "arenaFormation": 2, "arenaMaxBattles": 3,
+                  "bossTimes": 0, "dailyBossTimes": 0,
+                  "claimDailyTaskPoints": false, "claimDailyPointRewards": false, "claimWeeklyPointRewards": false
+                }
+                """;
+        UUID runId = createRoutineRun(alice, tokenId, config);
+
+        assertTrue(workerService.runOnce("worker-game-arena-unknown"));
+        assertEquals("FAILED", runMapper.findById(runId).getStatus());
+        assertEquals("UNKNOWN", stepMapper.findByRunId(runId).get(0).getStatus());
+        assertEquals(List.of(2L, 1L), saveteamTargets(wsServer));
+        assertEquals(1, wsServer.receivedMessages.stream()
+                .filter(m -> "fight_startareaarena".equals(m.cmd())).count(),
+                "写后超时严禁重发战斗命令");
+    }
+
+    @Test
+    void legionBossTargetAlreadyReachedSendsNoBattleAndNoFormationSwitch() throws Exception {
+        UserEntity alice = createUser("alice_boss_reached");
+        UUID tokenId = insertEncryptedToken(alice, "BOSS已达标号", "{\"token\":\"wx-boss-reached-secret\"}");
+        long dailyTime = dailyTimeAtMidnight();
+        wsServer.dailyTime = dailyTime;
+        wsServer.statistics = new LinkedHashMap<>(Map.of("legion:boss", 2));
+        wsServer.statisticsTime = new LinkedHashMap<>(Map.of("legion:boss", dailyTime + 1));
+        String config = """
+                {
+                  "share": false, "friendGold": false, "buyGold": false, "freeRecruit": false,
+                  "claimHangUp": false, "claimBottle": false, "openBox": false,
+                  "blackMarket": false, "claimCollection": false, "clubSignIn": false, "claimMail": false,
+                  "arenaEnable": false, "bossTimes": 2, "bossFormation": 2, "dailyBossTimes": 0,
+                  "claimDailyTaskPoints": false, "claimDailyPointRewards": false, "claimWeeklyPointRewards": false
+                }
+                """;
+        UUID runId = createRoutineRun(alice, tokenId, config);
+
+        assertTrue(workerService.runOnce("worker-game-boss-reached"));
+        assertEquals("SUCCEEDED", runMapper.findById(runId).getStatus());
+        assertTrue(wsServer.receivedMessages.stream().noneMatch(m -> "fight_startlegionboss".equals(m.cmd())));
+        assertTrue(wsServer.receivedMessages.stream().noneMatch(m -> "presetteam_getinfo".equals(m.cmd())));
+        assertTrue(wsServer.receivedMessages.stream().noneMatch(m -> "presetteam_saveteam".equals(m.cmd())));
+    }
+
+    @Test
+    void unknownRestoreMarksStepUnknownWithoutResendingRestore() throws Exception {
+        UserEntity alice = createUser("alice_restore_unknown");
+        UUID tokenId = insertEncryptedToken(alice, "恢复未知号", "{\"token\":\"wx-restore-unknown-secret\"}");
+        wsServer.dailyComplete = new LinkedHashMap<>(Map.of("13", 0));
+        wsServer.items = new LinkedHashMap<>(Map.of("1007", Map.of("quantity", 3)));
+        wsServer.dropSaveteamOnCall = 2;
+        String config = """
+                {
+                  "share": false, "friendGold": false, "buyGold": false, "freeRecruit": false,
+                  "claimHangUp": false, "claimBottle": false, "openBox": false,
+                  "blackMarket": false, "claimCollection": false, "clubSignIn": false, "claimMail": false,
+                  "arenaEnable": true, "arenaFormation": 2, "arenaMaxBattles": 3,
+                  "bossTimes": 0, "dailyBossTimes": 0,
+                  "claimDailyTaskPoints": false, "claimDailyPointRewards": false, "claimWeeklyPointRewards": false
+                }
+                """;
+        UUID runId = createRoutineRun(alice, tokenId, config);
+
+        assertTrue(workerService.runOnce("worker-game-restore-unknown"));
+        assertEquals("FAILED", runMapper.findById(runId).getStatus());
+        assertEquals("UNKNOWN", stepMapper.findByRunId(runId).get(0).getStatus());
+        assertEquals(List.of(2L, 1L), saveteamTargets(wsServer));
+        String logs = allLogs(runId);
+        assertTrue(logs.contains("formationRestore=unknown"), logs);
+        assertFalse(logs.contains("wx-restore-unknown-secret"));
+    }
+    private UUID createRoutineRun(UserEntity owner, UUID tokenId, String config) throws Exception {
+        UUID templateId = createTemplate(owner, "核心日常闭环", "daily_routine", config);
+        UUID taskId = createTask(owner, templateId, "0 0 8 * * *", tokenId);
+        return triggerRun(owner, taskId);
+    }
+
+    private void assertPersistenceHasNoCredentialLeak(String secret) {
+        String taskLogs = jdbc.queryForObject(
+                "SELECT coalesce(string_agg(message, E'\\n'), '') FROM task_logs", String.class);
+        String auditLogs = jdbc.queryForObject(
+                "SELECT coalesce(string_agg(coalesce(detail::text, ''), ' '), '') FROM audit_logs", String.class);
+        assertNotNull(taskLogs);
+        assertNotNull(auditLogs);
+        assertFalse(taskLogs.contains(secret), "task_logs 不得包含游戏凭据");
+        assertFalse(taskLogs.contains("?p="), "task_logs 不得包含凭据查询串");
+        assertFalse(auditLogs.contains(secret), "audit_logs 不得包含游戏凭据");
+        assertFalse(auditLogs.contains("?p="), "audit_logs 不得包含凭据查询串");
+    }
+    private String allLogs(UUID runId) {
+        return logMapper.findAfterSeq(runId, 0L, 300).stream()
+                .map(TaskLogEntity::getMessage)
+                .reduce("", (a, b) -> a + "\n" + b);
+    }
     private UserEntity createUser(String username) {
         UserEntity u = new UserEntity();
         u.setId(UUID.randomUUID());
@@ -346,6 +796,81 @@ class GameSessionAndWorkerIntegrationTest {
         return UUID.fromString(node.at("/data/id").asString());
     }
 
+    private static long serverMillis(int hour, int minute) {
+        return OffsetDateTime.of(2026, 12, 18, hour, minute, 0, 0, ZoneOffset.ofHours(8))
+                .toInstant().toEpochMilli();
+    }
+
+    private static long dailyTimeAtMidnight() {
+        return OffsetDateTime.of(2026, 12, 18, 0, 0, 0, 0, ZoneOffset.ofHours(8))
+                .toInstant().getEpochSecond();
+    }
+    @TestConfiguration(proxyBeanMethods = false)
+    static class TestConfig {
+        @Bean
+        @org.springframework.context.annotation.Primary
+        OfficialConfigFetcher testOfficialConfigFetcher() {
+            return version -> {
+                CONFIG_FETCH_VERSIONS.add(version);
+                return TEST_OFFICIAL_CONFIG;
+            };
+        }
+    }
+
+    private static Map<String, Object> buildOfficialConfig() {
+        Map<String, Object> tasks = new LinkedHashMap<>();
+        tasks.put("101", taskDefinition(101, 2, 1));
+        tasks.put("103", taskDefinition(103, 3, 1));
+        tasks.put("104", taskDefinition(104, 4, 1));
+        tasks.put("105", taskDefinition(105, 5, 1));
+        tasks.put("106", taskDefinition(106, 6, 3));
+        tasks.put("107", taskDefinition(107, 7, 1));
+        tasks.put("112", taskDefinition(112, 12, 1));
+        tasks.put("113", taskDefinition(113, 13, 1));
+        tasks.put("114", taskDefinition(114, 14, 1));
+        Map<String, Object> dailyRewards = new LinkedHashMap<>();
+        dailyRewards.put("1", rewardDefinition(1, 20));
+        dailyRewards.put("2", rewardDefinition(2, 40));
+        Map<String, Object> weeklyRewards = new LinkedHashMap<>();
+        weeklyRewards.put("1", rewardDefinition(1, 60));
+        Map<String, Object> config = new LinkedHashMap<>();
+        config.put("DailyTaskConf", tasks);
+        config.put("DayLimitConf", dailyRewards);
+        config.put("WeekLimitConf", weeklyRewards);
+        config.put("ConstantConf", Map.of("stayRewardTime", 1800));
+        return Map.copyOf(config);
+    }
+
+    private static Map<String, Object> taskDefinition(int id, int condition, int completeValue) {
+        return Map.of("id", id, "completeCondition", condition, "completeValue", completeValue);
+    }
+
+    private static Map<String, Object> rewardDefinition(int id, Number limit) {
+        return Map.of("id", id, "limit", limit);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> commandBody(GameMessage message) {
+        Object body = message.bodyData();
+        if (body instanceof Map<?, ?> map) {
+            return (Map<String, Object>) map;
+        }
+        return Map.of();
+    }
+
+    private static List<Long> saveteamTargets(EmbeddedGameWsServer server) {
+        return server.receivedMessages.stream()
+                .filter(m -> "presetteam_saveteam".equals(m.cmd()))
+                .map(TestAccess::teamId)
+                .toList();
+    }
+
+    private static final class TestAccess {
+        private static long teamId(GameMessage message) {
+            Object value = commandBody(message).get("teamId");
+            return value instanceof Number n ? n.longValue() : -1L;
+        }
+    }
     /**
      * 轻量级嵌入式 RFC 6455 二进制 WebSocket 测试服务器（零额外依赖）：
      * 使用真实 BON + x 通道信封响应游戏命令，并故意将 role_getroleinfo 拆分为 2 个 WebSocket 帧测试分片重组。
@@ -358,10 +883,29 @@ class GameSessionAndWorkerIntegrationTest {
 
         final AtomicInteger acceptedConnections = new AtomicInteger();
         final List<GameMessage> receivedMessages = new CopyOnWriteArrayList<>();
-        final Map<String, Integer> errorCodeByCmd = new LinkedHashMap<>();
+        final Map<String, Integer> errorCodeByCmd = new ConcurrentHashMap<>();
+        final Map<Integer, Integer> saveteamErrorByTeamId = new ConcurrentHashMap<>();
         volatile String dropResponseForCmd = null;
+        volatile int dropSaveteamOnCall = 0;
+        volatile Consumer<String> commandHook = null;
         volatile String lastHandshakePath = "";
+        volatile String configVersion = "test-v1";
+        volatile long serverResponseTimeMs = serverMillis(10, 0);
+        volatile long dailyTime = dailyTimeAtMidnight();
+        volatile Map<String, Object> dailyComplete = new LinkedHashMap<>();
+        volatile long dailyPoint = 0L;
+        volatile Map<String, Object> dailyReward = new LinkedHashMap<>();
+        volatile long weekPoint = 0L;
+        volatile Map<String, Object> weekReward = new LinkedHashMap<>();
+        volatile Map<String, Object> statistics = new LinkedHashMap<>();
+        volatile Map<String, Object> statisticsTime = new LinkedHashMap<>();
+        volatile Map<String, Object> items = new LinkedHashMap<>();
+        volatile int presetTeamId = 1;
+        volatile Map<String, Object> presetTeamPayload = null;
+        volatile Map<String, Object> arenaTargetBody = Map.of(
+                "rankList", List.of(Map.of("roleId", "7001", "id", 7002)));
         private final AtomicLong serverSeq = new AtomicLong(10L);
+        private final AtomicInteger saveteamCalls = new AtomicInteger(0);
         private final AtomicInteger helpSlotFilled = new AtomicInteger(0);
 
         EmbeddedGameWsServer() throws IOException {
@@ -376,8 +920,36 @@ class GameSessionAndWorkerIntegrationTest {
             acceptedConnections.set(0);
             receivedMessages.clear();
             errorCodeByCmd.clear();
+            saveteamErrorByTeamId.clear();
             dropResponseForCmd = null;
+            dropSaveteamOnCall = 0;
+            saveteamCalls.set(0);
+            commandHook = null;
             lastHandshakePath = "";
+            configVersion = "test-v1";
+            serverResponseTimeMs = serverMillis(10, 0);
+            dailyTime = dailyTimeAtMidnight();
+            dailyComplete = new LinkedHashMap<>();
+            dailyComplete.put("2", 0);
+            dailyComplete.put("3", 0);
+            dailyComplete.put("4", 0);
+            dailyComplete.put("5", 0);
+            dailyComplete.put("6", 0);
+            dailyComplete.put("7", 0);
+            dailyComplete.put("12", 0);
+            dailyComplete.put("13", -1);
+            dailyComplete.put("14", 0);
+            dailyPoint = 0L;
+            dailyReward = new LinkedHashMap<>();
+            weekPoint = 0L;
+            weekReward = new LinkedHashMap<>();
+            statistics = new LinkedHashMap<>();
+            statistics.put("legion:boss", 0);
+            statisticsTime = new LinkedHashMap<>();
+            items = new LinkedHashMap<>();
+            presetTeamId = 1;
+            presetTeamPayload = null;
+            arenaTargetBody = Map.of("rankList", List.of(Map.of("roleId", "7001", "id", 7002)));
             serverSeq.set(10L);
             helpSlotFilled.set(0);
         }
@@ -439,6 +1011,11 @@ class GameSessionAndWorkerIntegrationTest {
                         // 故意丢弃响应，验证超时 UNKNOWN 保护
                         continue;
                     }
+                    if ("presetteam_saveteam".equals(cmd)
+                            && saveteamCalls.incrementAndGet() == dropSaveteamOnCall) {
+                        // 仅丢弃指定次序的阵容恢复响应，验证恢复 UNKNOWN 不重发
+                        continue;
+                    }
                     handleCommand(out, req);
                 }
             } catch (Exception ignored) {
@@ -449,7 +1026,12 @@ class GameSessionAndWorkerIntegrationTest {
         private void handleCommand(OutputStream out, GameMessage req) throws IOException {
             String cmd = req.cmd();
             long nextSeq = serverSeq.incrementAndGet();
-            long nowMs = 1_700_000_000_000L;
+            long nowMs = serverResponseTimeMs;
+
+            Consumer<String> hook = commandHook;
+            if (hook != null) {
+                hook.accept(cmd);
+            }
 
             Integer forcedError = errorCodeByCmd.get(cmd);
             if (forcedError != null) {
@@ -466,7 +1048,44 @@ class GameSessionAndWorkerIntegrationTest {
                 if (body instanceof Map<?, ?> m && Integer.valueOf(2).equals(m.get("type"))) {
                     helpSlotFilled.incrementAndGet();
                 }
-                sendResponse(out, "system_mysharecallbackresp", req.seq(), nextSeq, nowMs, 0, Map.of("ok", true), false);
+                sendResponse(out, "system_mysharecallbackresp", req.seq(), nextSeq, nowMs, 0,
+                        Map.of("ok", true), false);
+                return;
+            }
+            if ("system_getdatabundlever".equals(cmd)) {
+                sendResponse(out, "system_getdatabundleverresp", req.seq(), nextSeq, nowMs, 0,
+                        Map.of("dataBundleVer", configVersion), false);
+                return;
+            }
+            if ("presetteam_getinfo".equals(cmd)) {
+                Map<String, Object> payload = presetTeamPayload;
+                if (payload == null) {
+                    Map<String, Object> inner = new LinkedHashMap<>();
+                    inner.put("useTeamId", presetTeamId);
+                    inner.put("presetTeamInfo", Map.of(
+                            String.valueOf(presetTeamId), Map.of("teamId", presetTeamId)));
+                    payload = Map.of("presetTeamInfo", inner);
+                }
+                sendResponse(out, "presetteam_getinforesp", req.seq(), nextSeq, nowMs, 0, payload, false);
+                return;
+            }
+            if ("presetteam_saveteam".equals(cmd)) {
+                Object body = req.bodyData();
+                long teamId = body instanceof Map<?, ?> map && map.get("teamId") instanceof Number n
+                        ? n.longValue() : -1L;
+                Integer saveError = saveteamErrorByTeamId.get((int) teamId);
+                if (saveError != null) {
+                    sendResponse(out, "presetteam_saveteamresp", req.seq(), nextSeq, nowMs,
+                            saveError, Map.of(), false);
+                } else {
+                    sendResponse(out, "presetteam_saveteamresp", req.seq(), nextSeq, nowMs,
+                            0, Map.of("ok", true), false);
+                }
+                return;
+            }
+            if ("arena_getareatarget".equals(cmd)) {
+                sendResponse(out, "arena_getareatargetresp", req.seq(), nextSeq, nowMs, 0,
+                        arenaTargetBody, false);
                 return;
             }
             if ("role_getroleinfo".equals(cmd)) {
@@ -475,24 +1094,31 @@ class GameSessionAndWorkerIntegrationTest {
                 for (int i = 0; i < filled; i++) {
                     helpers.add(Map.of("slot", i, "helpTime", 10_000L));
                 }
-                Map<String, Object> roleBody = Map.of(
-                        "role", Map.of(
-                                "name", "咸鱼大王",
-                                "level", 4000,
-                                "power", 987654321L,
-                                "hangUp", Map.of(
-                                        "checkTime", (nowMs / 1000L) - 10L,
-                                        "helpFriend", helpers
-                                )
-                        )
-                );
+                Map<String, Object> dailyTask = new LinkedHashMap<>();
+                dailyTask.put("dailyTime", dailyTime);
+                dailyTask.put("complete", new LinkedHashMap<>(dailyComplete));
+                dailyTask.put("dailyPoint", dailyPoint);
+                dailyTask.put("dailyReward", new LinkedHashMap<>(dailyReward));
+                dailyTask.put("weekPoint", weekPoint);
+                dailyTask.put("weekReward", new LinkedHashMap<>(weekReward));
+                Map<String, Object> role = new LinkedHashMap<>();
+                role.put("name", "咸鱼大王");
+                role.put("level", 4000);
+                role.put("power", 987654321L);
+                role.put("hangUp", Map.of(
+                        "checkTime", (nowMs / 1000L) - 10L,
+                        "helpFriend", helpers));
+                role.put("dailyTask", dailyTask);
+                role.put("statistics", new LinkedHashMap<>(statistics));
+                role.put("statisticsTime", new LinkedHashMap<>(statisticsTime));
+                role.put("items", new LinkedHashMap<>(items));
+                Map<String, Object> roleBody = Map.of("role", role);
                 // 故意拆为 2 帧发送，验证 JdkWebSocketGameSession 的二进制分片重组能力
                 sendResponse(out, "role_getroleinforesp", req.seq(), nextSeq, nowMs, 0, roleBody, true);
                 return;
             }
             sendResponse(out, cmd + "resp", req.seq(), nextSeq, nowMs, 0, Map.of("ok", true), false);
         }
-
         private void sendResponse(OutputStream out, String respCmd, long respToSeq, long seq, long time,
                                   int code, Map<String, Object> bodyMap, boolean fragment) throws IOException {
             Map<String, Object> raw = new LinkedHashMap<>();

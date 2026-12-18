@@ -13,13 +13,13 @@
 
 ## 0. 执行摘要
 
-当前基线：**Phase 0～6 全部完成，G0～G6 已通过；Phase 7 第一批已落地（`10b8d99`），第二批进入实施准备。**
+当前基线：**Phase 0～6 全部完成，G0～G6 已通过；Phase 7 第一批已落地（`10b8d99`），第二批 P7-2A 核心日常闭环已实现，其余任务待实施。**
 
 执行状态：
 
 1. Phase 0～6 的历史验收记录已归档：G3～G6 分别见 `docs/api/G3-VERIFICATION.md`～`G6-VERIFICATION.md`；T9 真实后端联调与 G1 执行记录均已闭环。
 2. **Phase 7 第一批已完成**：`integration.game` 真实游戏 WSS 会话层（凭据解析/SSRF 白名单、BON/x 收发、分片重组、单调 `ack`、连续 `wireSeq`、心跳、超时 `UNKNOWN`、Worker 进程内信号量与 Run 作用域连接复用）、10 类基础预设动作、前端模板一键预设入口已落盘。
-3. **Phase 7 第二批待实施**：完整日常闭环（阵容恢复、官方 `config.json` + 服务端进度补差、活跃度领奖、竞技场、军团/每日 BOSS）、9 类批量专项动作、模板表单化与高级 JSON 双向同步、Run 日志筛选、Token 探活评估、嵌入式 WS 扩展测试与真机联调准备，详见 `docs/08-PHASE7-GAME-EXECUTOR-PLAN.md`。
+3. **Phase 7 第二批部分完成**：P7-2A 核心日常闭环已落地（阵容 BFS/切换恢复、官方 `config.json` 缓存、`role.dailyTask` 补差、积分/活跃度领奖、竞技场、军团/每日 BOSS）；P7-2B 批量专项动作、P7-2C 前端可视化与观测、P7-2D 真机联调准备仍待实施，详见 `docs/08-PHASE7-GAME-EXECUTOR-PLAN.md`。
 4. 本地真机联调步骤见 `docs/ops/LIVE-GAME-DEBUG-GUIDE.md`；首次只跑 `role_sync` 与 `hang_up_claim`，不要直接对真实服放开完整日常与批量动作。
 5. 未明确要求前不执行 `git push`；GameFrame 兼容岛仍按 `docs/adr/0005-gameframe-island-deferral.md` 条件触发，不阻塞 G7。
 
@@ -35,7 +35,7 @@
 | Phase 5 | Java `game-protocol`、BON 协议、SKIP LOCKED Worker、租约/取消/UNKNOWN、SSE | **G5 通过**：后端 165/165（game-protocol 7 + app 158）、前端 39/39、E2E 15/15；真实 WSS 会话当时未启用 | 完成（历史边界已由 Phase 7 第一批推进） |
 | Phase 6 | 多阶段镜像、`compose.yaml`、Nginx 同源反代、备份恢复、灰度回滚 | **G6 通过**：后端 167/167、前端 39/39、E2E 15/15、迁移 3/3；容器栈 healthy，恢复 RTO `16.49s` | 完成（生产实际流量切换待上线窗口） |
 | Phase 7 第一批 | 真实游戏 WSS 会话层、10 类基础预设、通用 `game`/`game_cmd`、嵌入式 RFC 6455 测试、模板一键预设 | **已落地（`10b8d99`）**：后端 **173/173**、前端单测 **40/40**、E2E **15/15**、迁移工具 **3/3** | 完成 |
-| Phase 7 第二批 | 核心日常闭环、9 类高频批量动作、前端可视化配置与日志筛选、真机联调准备 | 目标契约见 `docs/08-PHASE7-GAME-EXECUTOR-PLAN.md`；**G7 尚未验收** | 待实施 |
+| Phase 7 第二批 | 核心日常闭环、9 类高频批量动作、前端可视化配置与日志筛选、真机联调准备 | P7-2A 已实现并通过后端自动化测试；**G7 尚未验收** | P7-2A 完成，其余待实施 |
 
 > 当前 OpenAPI 为 **38 个 path、65 个 schema**（`docs/api/openapi-v1.json`，OpenAPI 3.1.0）。如果第二批实施 Token 连通性探活等新接口，必须同步重新导出 OpenAPI 并运行 `pnpm generate:api`；未新增接口则不要无意义改写契约。
 
@@ -96,13 +96,13 @@ G6 已通过，验收记录见 `docs/api/G6-VERIFICATION.md`，运维手册见 `
 | P6-4 灰度切换与回滚 | Stage 0～3 观察窗、阈值与回滚手册 | 完成停写/恢复与重建演练；生产实际放量待上线窗口执行 |
 | P6-5 / G6 | 验收记录、`docs/00-README.md`、`README.md` 与本文件回填 | 后端 167/167、前端 39/39、E2E 15/15、迁移 3/3、compose 校验与镜像构建通过 |
 
-## 5. Phase 7 第二批任务拆解（待实施）
+## 5. Phase 7 第二批任务拆解（P7-2A 已完成，其余待实施）
 
 目标与完整契约见 `docs/08-PHASE7-GAME-EXECUTOR-PLAN.md`；本表只做推进顺序和完成标准摘要。
 
 | 顺序 | 任务块 | 必做内容 | 完成标准 |
 |---|---|---|---|
-| 1 | 核心日常闭环（高优先级） | `presetteam_getinfo` BFS 解析、`presetteam_saveteam` 切换与 `try/finally` 恢复；`system_getdatabundlever` + 不可变官方 `config.json` 缓存；用 `role.dailyTask` 补差并领取 `task_claimdailypoint` / `task_claimdailyreward`（及周常）；竞技场（服务端时间 UTC+8、六点至二十二点、目标选择与战斗）；军团/每日 BOSS 次数与今日 BOSS ID | 服务端状态驱动；阵容取消/失败也恢复；日志无凭据；注入 WS 测试覆盖成功、失败、取消、`UNKNOWN` |
+| 1 | 核心日常闭环（高优先级） | `presetteam_getinfo` BFS 解析、`presetteam_saveteam` 切换与 `try/finally` 恢复；`system_getdatabundlever` + 不可变官方 `config.json` 缓存；用 `role.dailyTask` 补差并领取 `task_claimdailypoint` / `task_claimdailyreward`（及周常）；竞技场（服务端时间 UTC+8、六点至二十二点、目标选择与战斗）；军团/每日 BOSS 次数与今日 BOSS ID | **已完成（2026-12-18）**：服务端状态驱动；阵容取消/失败/UNKNOWN 恢复；日志/审计无凭据；注入 WS 测试覆盖成功、失败、取消、`UNKNOWN` |
 | 2 | 9 类高频批量专项动作（中优先级） | `climb_tower`、`climb_weird_tower`、`batch_fish`、`batch_recruit`、`black_market_sync`、`redeem_codes`、`boss_tower`、`camp_challenge`、`legacy_claim`；幂等错误码跳过、步骤边界取消、可配置命令间隔 | 每个动作有参数约束、命令序列、回读/校验和单元/集成测试；写后未知不重发 |
 | 3 | 前端配置与观测 | `TemplatesPage` 表单化参数 + 高级 JSON 双向同步、19 个预设覆盖、64KB 实时校验；`RunDetailPage` SSE/轮询模式指示与级别/关键词/账号筛选；评估 Token 保险箱一键 `role_sync` 探活 | 单测、E2E、Kettu 浏览器真实页面验证 0 控制台错误；不引入非微信扫码的 Token 入口 |
 | 4 | 真机联调准备与验收 | 扩展 `GameSessionAndWorkerIntegrationTest`；全量门禁；更新 `docs/07-NEXT-STEPS.md`；按 `docs/ops/LIVE-GAME-DEBUG-GUIDE.md` 用测试号先跑 `role_sync` 与 `hang_up_claim` 核对真实协议字段 | 后端、前端、E2E、迁移、compose 全绿；`docs/api/G7-VERIFICATION.md` 只在实跑后生成 |
@@ -211,7 +211,7 @@ cd ..
 | P6-5 / G6 | 2026-12-18 | 产出 `docs/ops/DEPLOYMENT-AND-BACKUP.md` 与 `docs/api/G6-VERIFICATION.md`；回填 `docs/00-README.md`、`README.md` 与本附录 | 全量回归复核所有自动化门禁 | 后端 `167/167`（game-protocol 7 + app 160）；前端 `39/39`；E2E `15/15`；迁移工具 `3/3`；compose 校验与镜像构建全绿 |
 | Phase 7 第一批（P7-1）真实游戏 WSS 会话与业务执行器 | 2026-12-18 | 新增 `integration.game`（`GameCredentialParser` + SSRF 白名单、`GameErrorCodes`、`JdkWebSocketGameSession` 二进制分片/单调 `ack`/连续 `wireSeq`/定时心跳/超时 UNKNOWN、`GameSessionManager` Worker 进程内并发信号量与 Run 作用域复用）、`HangUpSlotCalculator`、`GameActionExecutor`（10 类高频预设 + 通用 `game` 单命令）与前端任务模板一键预设填充 | ① JDK `WebSocket.sendBinary` 不允许并发写，以 `sendLock` 串行化心跳与业务帧；② 仅显式 `type=game/game_action` 或新预设 `kind` 触发真实外连，保留既有 `daily`/`sign_in` 空配置测试向后兼容 | 后端 `173/173`（新增嵌入式 RFC 6455 二进制 WS 集成测试 3 + 凭据/挂机单测 3）；前端单测 `40/40`；E2E `15/15`；Kettu 浏览器核验模板预设交互通过 |
 | Phase 7 第二批契约与联调手册 | 2026-12-18 | 新增 `docs/08-PHASE7-GAME-EXECUTOR-PLAN.md` 与 `docs/ops/LIVE-GAME-DEBUG-GUIDE.md`；更新 `docs/00-README.md`、`README.md` 与本文，统一 Phase 7 第一批/第二批口径、目标 Schema、测试矩阵与 G7 门禁 | 必须明确区分「第一批已落地」与「第二批目标契约」；不得提前生成 `docs/api/G7-VERIFICATION.md` | 文档已落盘；后端/前端实现与 G7 全量门禁仍待实施后回填 |
-| P7-2A 核心日常闭环 | 待实施 | 阵容 BFS/切换恢复、官方配置缓存、`role.dailyTask` 补差、积分/活跃度领奖、竞技场、军团/每日 BOSS | — | 待实现与测试；目标契约见 `docs/08-PHASE7-GAME-EXECUTOR-PLAN.md` 第 3 节 |
+| P7-2A 核心日常闭环 | 2026-12-18 | 新增 `PresetTeamInfoNormalizer`、`OfficialGameConfig` / `HttpOfficialConfigFetcher` / `OfficialConfigCache`、`DailyRoutineState`、`DailyBossAndArenaSupport`；升级 `GameActionExecutor.daily_routine` 为服务端快照补差，加入阵容切换与单次恢复、积分/日常/周常领奖、竞技场和军团/每日 BOSS | 仅使用会话 `serverTime()` 判定 UTC+8 时间窗；官方配置只缓存不可变定义；写后超时仍为 UNKNOWN 不重发；未执行真机联调 | 后端全量 `193/193`（game-protocol 7 + app 186）；新增纯函数/缓存单测 8 个与嵌入式 WS 场景 12 个，覆盖阵容成功/失败/取消/UNKNOWN/恢复失败、三态补差、领奖、BOSS、非法版本与凭据零泄露 |
 | P7-2B 9 类高频批量动作 | 待实施 | `climb_tower`、`climb_weird_tower`、`batch_fish`、`batch_recruit`、`black_market_sync`、`redeem_codes`、`boss_tower`、`camp_challenge`、`legacy_claim` | — | 待实现与测试；目标契约见 `docs/08-PHASE7-GAME-EXECUTOR-PLAN.md` 第 4 节 |
 | P7-2C 前端可视化与观测 | 待实施 | 模板表单化 + 高级 JSON 双向同步、补齐/新增预设、Run 日志模式与级别/关键词/账号筛选、Token 探活评估 | — | 待实现、单测、E2E 与 Kettu 浏览器核验；目标契约见第 5 节 |
 | P7-2D 测试与真机联调准备 | 待实施 | 扩展 `GameSessionAndWorkerIntegrationTest`；按 `docs/ops/LIVE-GAME-DEBUG-GUIDE.md` 使用测试号跑 `role_sync` 与 `hang_up_claim` 核对真实服字段 | — | 待实现后执行；全量门禁全绿后方可生成 `docs/api/G7-VERIFICATION.md` |
