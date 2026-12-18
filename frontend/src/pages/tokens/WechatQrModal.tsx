@@ -133,9 +133,12 @@ function WechatQrSessionModalContent({
       }, delayMs)
     }
 
+    let lastStatus: string = 'PENDING'
+
     const pollOnce = async () => {
       if (stopped || inFlight || document.hidden) return
       inFlight = true
+      const startedAt = Date.now()
       const controller = new AbortController()
       activeController = controller
       try {
@@ -153,7 +156,12 @@ function WechatQrSessionModalContent({
           stopped = true
           return
         }
-        scheduleNext(800)
+        const elapsed = Date.now() - startedAt
+        const justScanned = lastStatus !== 'SCANNED' && next.status === 'SCANNED'
+        lastStatus = next.status ?? lastStatus
+        // 刚进入 SCANNED 或真实长轮询返回（>=400ms）时立即发起下一轮（后端会自动挂起 &last=404 长轮询）
+        // 仅当接口在 <400ms 内快速空回时做 500ms 退避，防止热循环
+        scheduleNext(justScanned || elapsed >= 400 ? 50 : 500)
       } catch (error) {
         if (stopped || controller.signal.aborted) return
         const axiosCode = (error as { code?: string } | null)?.code
@@ -163,7 +171,7 @@ function WechatQrSessionModalContent({
           || (error instanceof Error && error.message.includes('timeout'))
         if (timedOut) {
           // 长轮询客户端超时属正常等待，静默立即续轮而不弹出红框打扰
-          scheduleNext(500)
+          scheduleNext(100)
           return
         }
         setErrorText(apiErrorMessage(error, '查询扫码状态失败'))
@@ -183,7 +191,8 @@ function WechatQrSessionModalContent({
       }
     }
     document.addEventListener('visibilitychange', onVisibility)
-    scheduleNext(500)
+    // 二维码就绪后立即开启首次长轮询，消除起步空等
+    void pollOnce()
 
     return () => {
       stopped = true
@@ -366,9 +375,31 @@ function WechatQrSessionModalContent({
                     width: 204,
                     height: 204,
                     objectFit: 'contain',
-                    opacity: isExpired ? 0.25 : 1,
+                    opacity: isExpired || isScanned ? 0.2 : 1,
+                    transition: 'opacity 0.2s ease',
                   }}
                 />
+                {isScanned && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      inset: 0,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 10,
+                      padding: 16,
+                      textAlign: 'center',
+                      background: 'rgba(255, 255, 255, 0.72)',
+                    }}
+                  >
+                    <Spin />
+                    <Text strong style={{ color: '#1677ff', fontSize: 13 }}>
+                      已扫码，等待确认并拉取角色
+                    </Text>
+                  </div>
+                )}
                 {isExpired && (
                   <Button
                     type="primary"
@@ -391,7 +422,7 @@ function WechatQrSessionModalContent({
             </Tag>
           ) : isScanned ? (
             <Tag icon={<ScanOutlined />} color="processing">
-              已扫码，请在微信客户端点击确认登录
+              已扫码，手机确认后自动拉取游戏角色（约 1~3 秒）
             </Tag>
           ) : (
             <Tag icon={<ClockCircleOutlined />} color="default">

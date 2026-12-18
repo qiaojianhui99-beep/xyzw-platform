@@ -150,11 +150,17 @@ public class HttpWechatGameGateway implements WechatGameGateway {
     }
 
     @Override
-    public QrPollResult pollQrStatus(String wxUuid) {
+    public QrPollResult pollQrStatus(String wxUuid, Integer lastErrCode) {
         try {
-            String url = weixinBase + "/connect/l/qrconnect?uuid=" + wxUuid + "&f=url&_=" + System.currentTimeMillis();
+            StringBuilder url = new StringBuilder(weixinBase)
+                    .append("/connect/l/qrconnect?uuid=").append(wxUuid)
+                    .append("&f=url");
+            if (lastErrCode != null) {
+                url.append("&last=").append(lastErrCode);
+            }
+            url.append("&_=").append(System.currentTimeMillis());
             ResponseEntity<byte[]> pollResp = restClient.get()
-                    .uri(url)
+                    .uri(url.toString())
                     .header(HttpHeaders.USER_AGENT, WEIXIN_UA)
                     .header(HttpHeaders.REFERER, weixinBase + "/")
                     .header(HttpHeaders.ACCEPT, "*/*")

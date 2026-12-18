@@ -11,7 +11,15 @@ public interface WechatGameGateway {
 
     QrFetchResult fetchQrCode();
 
-    QrPollResult pollQrStatus(String wxUuid);
+    default QrPollResult pollQrStatus(String wxUuid) {
+        return pollQrStatus(wxUuid, null);
+    }
+
+    /**
+     * 轮询微信扫码状态。当已处于 SCANNED（404）时传 {@code lastErrCode = 404}，
+     * 微信长轮询将挂起并在用户点击“确认登录”瞬间返回 405，避免立即回吐 404 导致额外等待。
+     */
+    QrPollResult pollQrStatus(String wxUuid, Integer lastErrCode);
 
     Map<String, Object> loginHortor(String wxCode);
 

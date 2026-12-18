@@ -101,9 +101,10 @@ class WechatQrApiIntegrationTest {
 
         when(gateway.fetchQrCode()).thenReturn(
                 new WechatGameGateway.QrFetchResult("wx-uuid-1", "data:image/png;base64,iVBORw0KGgo="));
-        when(gateway.pollQrStatus("wx-uuid-1"))
+        when(gateway.pollQrStatus("wx-uuid-1", null))
                 .thenReturn(new WechatGameGateway.QrPollResult(WechatGameGateway.PollStatus.PENDING, null, null))
-                .thenReturn(new WechatGameGateway.QrPollResult(WechatGameGateway.PollStatus.SCANNED, null, null))
+                .thenReturn(new WechatGameGateway.QrPollResult(WechatGameGateway.PollStatus.SCANNED, null, null));
+        when(gateway.pollQrStatus("wx-uuid-1", 404))
                 .thenReturn(new WechatGameGateway.QrPollResult(WechatGameGateway.PollStatus.CONFIRMED, wxCode, "微信昵称"));
         when(gateway.loginHortor(wxCode)).thenReturn(Map.of("uid", "u-1", "combSecret", combSecret));
         when(gateway.fetchServerRoles(any())).thenReturn(List.of(
@@ -231,7 +232,7 @@ class WechatQrApiIntegrationTest {
 
         when(gateway.fetchQrCode()).thenReturn(
                 new WechatGameGateway.QrFetchResult("wx-uuid-2", "data:image/png;base64,AAA="));
-        when(gateway.pollQrStatus("wx-uuid-2"))
+        when(gateway.pollQrStatus("wx-uuid-2", null))
                 .thenReturn(new WechatGameGateway.QrPollResult(WechatGameGateway.PollStatus.EXPIRED, null, null));
 
         MvcResult created = mvc.perform(post("/api/v1/game-tokens/wechat-qr/sessions").header(AUTH, bearer(alice)))
@@ -299,7 +300,7 @@ class WechatQrApiIntegrationTest {
         java.util.concurrent.CountDownLatch enteredFirstPoll = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.CountDownLatch releaseFirstPoll = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.atomic.AtomicInteger pollCalls = new java.util.concurrent.atomic.AtomicInteger();
-        when(gateway.pollQrStatus("wx-uuid-concurrent")).thenAnswer(inv -> {
+        when(gateway.pollQrStatus("wx-uuid-concurrent", null)).thenAnswer(inv -> {
             if (pollCalls.incrementAndGet() == 1) {
                 enteredFirstPoll.countDown();
                 releaseFirstPoll.await(3, java.util.concurrent.TimeUnit.SECONDS);

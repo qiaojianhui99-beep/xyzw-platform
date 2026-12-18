@@ -14,6 +14,8 @@ import com.xyzw.helper.model.dto.WechatQrSessionView;
 import com.xyzw.helper.model.entity.GameRoleEntity;
 import com.xyzw.helper.security.TokenCipher;
 import com.xyzw.helper.security.WechatQrRateLimiter;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -42,6 +44,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @Service
 public class WechatQrService {
 
+    private static final Logger log = LoggerFactory.getLogger(WechatQrService.class);
     static final String PLATFORM_WECHAT = "wechat";
     static final String COMB_USER_FIELD = "wxqr_comb_user";
     static final Duration PENDING_TTL = Duration.ofSeconds(180);
@@ -129,7 +132,10 @@ public class WechatQrService {
                 return new WechatQrSessionView(sessionId, "EXPIRED", null, 0, null, List.of());
             }
 
-            WechatGameGateway.QrPollResult poll = gateway.pollQrStatus(session.wxUuid());
+            Integer lastErrCode = "SCANNED".equals(session.status()) ? 404 : null;
+            long pollStartNs = System.nanoTime();
+            WechatGameGateway.QrPollResult poll = gateway.pollQrStatus(session.wxUuid(), lastErrCode);
+            long pollMs = (System.nanoTime() - pollStartNs) / 1_000_000L;
             // 写回/删除前再次确认最新状态，防止多实例并发把已 CONFIRMED 会话误删或降级
             StoredSession latest = readOwnedSessionOrNull(userId, sessionId);
             if (latest != null && "CONFIRMED".equals(latest.status())) {
@@ -152,11 +158,16 @@ public class WechatQrService {
                 return toView(sessionId, updated);
             }
             if (poll.status() == WechatGameGateway.PollStatus.CONFIRMED) {
+                long hortorStartNs = System.nanoTime();
                 Map<String, Object> combUser = gateway.loginHortor(poll.code());
+                long hortorMs = (System.nanoTime() - hortorStartNs) / 1_000_000L;
+
+                long rolesStartNs = System.nanoTime();
                 byte[] loginBin = GameEnvelopeCodec.encodeLx(buildLoginPayload(combUser, null));
                 List<WechatQrRoleView> roles = gateway.fetchServerRoles(loginBin).stream()
                         .map(WechatQrService::toRoleView)
                         .toList();
+                long rolesMs = (System.nanoTime() - rolesStartNs) / 1_000_000L;
 
                 String encryptedCombUser = encryptCombUser(userId, sessionId, combUser);
                 long expiresAt = System.currentTimeMillis() + CONFIRMED_TTL.toMillis();
@@ -164,6 +175,8 @@ public class WechatQrService {
                         session.sessionId(), session.userId(), session.wxUuid(),
                         "CONFIRMED", poll.nickname(), roles, encryptedCombUser, expiresAt);
                 saveSession(sessionId, confirmed, CONFIRMED_TTL);
+                log.info("WeChat QR confirmed: session={} pollMs={} hortorMs={} rolesMs={} roleCount={}",
+                        sessionId.toString().substring(0, 8), pollMs, hortorMs, rolesMs, roles.size());
                 return toView(sessionId, confirmed);
             }
             return toView(sessionId, session);

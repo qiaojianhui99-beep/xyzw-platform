@@ -31,6 +31,7 @@ class HttpWechatGameGatewayTest {
     private String baseUrl;
     private final List<String> qrPageAcceptEncodings = new CopyOnWriteArrayList<>();
     private final List<String> qrImageAcceptEncodings = new CopyOnWriteArrayList<>();
+    private final List<String> pollQueries = new CopyOnWriteArrayList<>();
     private final byte[] qrImageBytes = new byte[]{(byte) 0xFF, (byte) 0xD8, 0x01, 0x02, 0x03};
 
     @BeforeEach
@@ -52,6 +53,7 @@ class HttpWechatGameGatewayTest {
             respond(exchange, "image/jpeg", qrImageBytes);
         });
         server.createContext("/connect/l/qrconnect", exchange -> {
+            pollQueries.add(exchange.getRequestURI().getRawQuery());
             byte[] body = "window.wx_errcode=405;window.wx_redirecturl='https://x?code=wx_code_1&state=wx';window.wx_nickname='咸鱼玩家';"
                     .getBytes(StandardCharsets.UTF_8);
             // 模拟微信轮询接口：Content-Type 仅 text/html 不带 charset，体为 UTF-8
@@ -127,6 +129,11 @@ class HttpWechatGameGatewayTest {
         assertEquals("wx_code_1", result.code());
         assertEquals("咸鱼玩家", result.nickname(),
                 "缺少 charset 的微信响应必须按 UTF-8 解码，不能回退 ISO-8859-1 导致中文昵称乱码");
+        assertFalse(pollQueries.getFirst().contains("last="), "首次轮询不应携带 last 参数");
+
+        gateway.pollQrStatus("081abcXYZ", 404);
+        assertTrue(pollQueries.get(1).contains("last=404"),
+                "SCANNED 后长轮询必须携带 last=404 以挂起等待确认: " + pollQueries.get(1));
     }
 
     @Test
