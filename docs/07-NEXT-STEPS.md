@@ -1,26 +1,27 @@
-# 下一步做什么：从 G4 到 G5/G6
+# 下一步做什么：Phase 0～7 路线图与 G7 验收清单
 
 | 项目 | 内容 |
 |---|---|
 | 文档性质 | 当前进度盘点、下一步执行顺序与验收清单 |
 | 编写日期 | 2026-12-18 |
-| 编写基线 | `7eb70d8`（分支 `kettu/add-next-steps-doc`，与 main 一致） |
+| 编写基线 | `10b8d99`（分支 `kettu/xyzwhelperv2-phase-7`，同时为 `feat/phase7-game-session`；基于 `main` `0c51d55`） |
 | 主要读者 | 项目维护者、后续接手的开发者、协助编码的 AI 会话 |
-| 使用方法 | 先读第 0～2 节确认位置；按第 3～5 节顺序执行；每完成一项在附录 A 回填；未过 G5/G6 不进入下一阶段 |
-| 细节依据 | `docs/01`～`06`、`docs/05a`、`docs/api/G3-VERIFICATION.md`、`docs/api/G4-VERIFICATION.md`、`docs/adr/0004-auth-session-hardening.md`、`docs/adr/0005-gameframe-island-deferral.md`、`docs/migration/README.md`、`docs/ops/2026-12-16-redis-windows-service.md` |
+| 使用方法 | 先读第 0～2 节确认位置；按第 5～7 节推进 Phase 7 第二批与 G7；每完成一项在附录 A 回填；未过门禁不进入下一阶段 |
+| 细节依据 | `docs/01`～`06`、`docs/05a`、`docs/08-PHASE7-GAME-EXECUTOR-PLAN.md`、`docs/ops/LIVE-GAME-DEBUG-GUIDE.md`、`docs/api/G3`～`G6-VERIFICATION.md`、`docs/adr/0004`、`docs/adr/0005`、`docs/migration/README.md` |
 
 > 本文只回答三句话：**现在到哪了、下一步先做什么、怎样算做完**。具体设计与约束以链接的原始文档为准，不在这里重写。
 
 ## 0. 执行摘要
 
-当前基线：**Phase 0～6 全部完成，G0～G6 已通过**（2026-12-18 更新）。
+当前基线：**Phase 0～6 全部完成，G0～G6 已通过；Phase 7 第一批已落地（`10b8d99`），第二批进入实施准备。**
 
 执行状态：
 
-1. 收尾项：G1 执行记录已补齐（`docs/02-SCAFFOLD-EXECUTION-PLAN.md`），T9 真实后端联调已通过；仅剩**管理员停用本机原生 Windows Redis 服务**（需提权终端执行 3 行命令，不阻断任何功能）。
-2. Phase 5 已完成（P5-1～P5-5，G5 通过，记录见 `docs/api/G5-VERIFICATION.md`）。
-3. Phase 6 已完成（P6-1～P6-5，G6 通过，记录见 `docs/api/G6-VERIFICATION.md`；部署/备份手册与灰度/回滚手册已落盘 `docs/ops/`）。
-4. 后续按需项：目标生产主机按 `docs/ops/DEPLOYMENT-AND-BACKUP.md` 与 `docs/ops/CANARY-AND-ROLLBACK.md` 执行实际流量灰度切换；真实游戏 WebSocket 会话与 GameFrame 兼容岛仍按 ADR 0005 条件单独评审。
+1. Phase 0～6 的历史验收记录已归档：G3～G6 分别见 `docs/api/G3-VERIFICATION.md`～`G6-VERIFICATION.md`；T9 真实后端联调与 G1 执行记录均已闭环。
+2. **Phase 7 第一批已完成**：`integration.game` 真实游戏 WSS 会话层（凭据解析/SSRF 白名单、BON/x 收发、分片重组、单调 `ack`、连续 `wireSeq`、心跳、超时 `UNKNOWN`、Worker 进程内信号量与 Run 作用域连接复用）、10 类基础预设动作、前端模板一键预设入口已落盘。
+3. **Phase 7 第二批待实施**：完整日常闭环（阵容恢复、官方 `config.json` + 服务端进度补差、活跃度领奖、竞技场、军团/每日 BOSS）、9 类批量专项动作、模板表单化与高级 JSON 双向同步、Run 日志筛选、Token 探活评估、嵌入式 WS 扩展测试与真机联调准备，详见 `docs/08-PHASE7-GAME-EXECUTOR-PLAN.md`。
+4. 本地真机联调步骤见 `docs/ops/LIVE-GAME-DEBUG-GUIDE.md`；首次只跑 `role_sync` 与 `hang_up_claim`，不要直接对真实服放开完整日常与批量动作。
+5. 未明确要求前不执行 `git push`；GameFrame 兼容岛仍按 `docs/adr/0005-gameframe-island-deferral.md` 条件触发，不阻塞 G7。
 
 ## 1. 当前进度盘点
 
@@ -29,117 +30,101 @@
 | Phase 0 | Boot 4.2 + Flex + Flyway + Knife4j 组合、React 19 前端骨架、兼容性 Spike | G0 已达成 | 完成 |
 | Phase 1 | `compose.dev.yaml`、后端分层与健康探针、前端脚本、CI 工作流 | **G1 通过**；S4～S9 与远端 CI 记录已补齐至 `docs/02` | 完成 |
 | Phase 2 | 注册/登录/刷新/登出/改密、双 Token、Redis 会话、跨页签刷新收敛 | **G2 通过**；ADR 0004 已落地 | 完成 |
-| Phase 3 | Token 保险箱、审计、任务模板/计划/Run、`user_storage`、迁移工具 | **G3 通过**，记录见 `docs/api/G3-VERIFICATION.md`；T9 真实后端联调已通过 | 完成；仅余本机原生 Redis 管理员停用 |
-| Phase 4 | 微信扫码、应用壳/双主题、Token 保险箱、模板/计划/Run、日志轮询、设置云同步、管理端；T7 按 ADR 0005 延后兼容岛，T8 完成 G4 | **G4 通过**：后端 150/150、前端 32/32、E2E 15/15、迁移工具 3/3，记录见 `docs/api/G4-VERIFICATION.md` | 完成 |
-| Phase 5 | Java `game-protocol`、BON 协议、Worker、SSE | **G5 通过**（2026-12-18）：`docs/api/G5-VERIFICATION.md`；后端 165/165（game-protocol 7 + app 158）、前端 39/39、E2E 15/15 | 已完成 P5-1～P5-5；真实游戏 WebSocket 会话与 GameFrame 兼容岛按 ADR 0005 延后 |
-| Phase 6 | 多阶段 Dockerfile、`compose.yaml`、`.env.example`、Nginx 同源反代、备份恢复与灰度回滚手册/脚本 | **G6 通过**（2026-12-18）：`docs/api/G6-VERIFICATION.md`；后端 167/167、前端 39/39、E2E 15/15、迁移 3/3；容器栈 6 服务 healthy、恢复演练 RTO `16.49s` | 已完成 P6-1～P6-5（生产主机实际流量放量待上线窗口按手册执行） |
+| Phase 3 | Token 保险箱、审计、任务模板/计划/Run、`user_storage`、迁移工具 | **G3 通过**；T9 真实后端联调已通过；R1～R10 已闭环 | 完成 |
+| Phase 4 | 微信扫码、应用壳/双主题、Token 保险箱、模板/计划/Run、日志、设置云同步、管理端 | **G4 通过**：后端 150/150、前端 32/32、E2E 15/15、迁移 3/3 | 完成 |
+| Phase 5 | Java `game-protocol`、BON 协议、SKIP LOCKED Worker、租约/取消/UNKNOWN、SSE | **G5 通过**：后端 165/165（game-protocol 7 + app 158）、前端 39/39、E2E 15/15；真实 WSS 会话当时未启用 | 完成（历史边界已由 Phase 7 第一批推进） |
+| Phase 6 | 多阶段镜像、`compose.yaml`、Nginx 同源反代、备份恢复、灰度回滚 | **G6 通过**：后端 167/167、前端 39/39、E2E 15/15、迁移 3/3；容器栈 healthy，恢复 RTO `16.49s` | 完成（生产实际流量切换待上线窗口） |
+| Phase 7 第一批 | 真实游戏 WSS 会话层、10 类基础预设、通用 `game`/`game_cmd`、嵌入式 RFC 6455 测试、模板一键预设 | **已落地（`10b8d99`）**：后端 **173/173**、前端单测 **40/40**、E2E **15/15**、迁移工具 **3/3** | 完成 |
+| Phase 7 第二批 | 核心日常闭环、9 类高频批量动作、前端可视化配置与日志筛选、真机联调准备 | 目标契约见 `docs/08-PHASE7-GAME-EXECUTOR-PLAN.md`；**G7 尚未验收** | 待实施 |
 
-> 当前 OpenAPI 为 **38 个 path、65 个 schema**（`docs/api/openapi-v1.json`，OpenAPI 3.1.0；Phase 5 新增 `SseEmitter`）。`G3-VERIFICATION.md` 中的 35/59、`07` 初稿的 38/64 均为历史快照。
+> 当前 OpenAPI 为 **38 个 path、65 个 schema**（`docs/api/openapi-v1.json`，OpenAPI 3.1.0）。如果第二批实施 Token 连通性探活等新接口，必须同步重新导出 OpenAPI 并运行 `pnpm generate:api`；未新增接口则不要无意义改写契约。
 
 ### 已完成但未收尾
 
 | 事项 | 当前事实 | 归属 | 完成标准 |
 |---|---|---|---|
-| 原生 Windows Redis 服务 | 本机 `Redis` 仍为 `Running / Automatic`（当前会话非管理员 `IsAdmin=False`）；Docker Redis 已映射到 `16379` 且生产容器仅内网通信 | 本地环境收尾（需管理员终端） | 管理员停用并改为 `Manual`，输出补录到 `docs/ops/2026-12-16-redis-windows-service.md` |
-| T9 真实后端联调 | **已完成**（2026-12-18）：已在 local 后端与 Docker 生产栈分别完成 preview → confirm → reveal 抽样 → 对账 | 已闭环 | 退出码 0、对账不变量全 `true`、`secretScan.leaks=0` |
-| G1 执行记录 | **已完成**（2026-12-18）：`docs/02-SCAFFOLD-EXECUTION-PLAN.md` 的 S4～S9 与 G1 勾选已按提交与 GitHub Actions 记录补齐 | 已闭环 | 无空记录 |
-| GameFrame 兼容岛 | ADR 0005 已采纳：Phase 4 不迁入 `public/game/**`，不新增 `/game` 路由或占位页 | 条件触发项 | 仅在需要浏览器实时游戏视图时单独评审；不阻塞 G5/G6 |
+| 原生 Windows Redis 服务 | 本机原生 `Redis` 服务可能仍为 `Running / Automatic`；Docker Redis 已映射到 `16379`，端口隔离已生效 | 本地环境收尾（需管理员终端） | 管理员停用并改为 `Manual`，输出补录到 `docs/ops/2026-12-16-redis-windows-service.md` |
+| GameFrame 兼容岛 | ADR 0005 已采纳：不迁入 `public/game/**`，不新增 `/game` 路由或占位页；真实游戏 WSS 会话已在 Phase 7 第一批落地 | 条件触发项 | 仅在需要浏览器实时游戏视图时单独评审；不阻塞 Phase 7 或 G7 |
+
+历史收尾项状态：T9 真实后端迁移联调、G1 执行记录均已在 2026-12-18 闭环（证据见 `docs/api/G6-VERIFICATION.md` 与 `docs/02-SCAFFOLD-EXECUTION-PLAN.md`），不再列为待办。
 
 ## 2. 下一步总览与顺序
 
 ```mermaid
 flowchart TD
-    G4["G4 已通过<br/>基线 7eb70d8"] --> CLEAN["收尾项<br/>停用原生 Redis · 补 G1 记录"]
-    CLEAN -.可并行.-> T9["T9 真实后端联调"]
-    CLEAN --> P51["P5-1<br/>game-protocol 模块"]
-    P51 --> P52["P5-2<br/>高频命令黄金对拍"]
-    P52 --> P53["P5-3<br/>SKIP LOCKED Worker"]
-    P53 --> P54["P5-4<br/>SSE 实装与前端切流"]
-    P52 --> P55["P5-5 / G5<br/>验收与文档"]
-    P53 --> P55
-    P54 --> P55
-    P55 --> P61["P6-1<br/>镜像 / compose"]
-    P61 --> P62["P6-2<br/>Nginx 同源反代"]
-    P62 --> P63["P6-3<br/>真实迁移 / 备份恢复演练"]
-    T9 --> P63
-    P63 --> P64["P6-4<br/>灰度切换与回滚"]
-    P64 --> P65["P6-5 / G6<br/>验收与运维文档"]
-    P53 -.触发条件.-> GF["GameFrame 兼容岛<br/>ADR 0005 单独评审；不阻塞 G5"]
+    G4["G4 已通过"] --> G5["G5 已通过<br/>game-protocol / Worker / SSE"]
+    G5 --> G6["G6 已通过<br/>容器 / Nginx / 迁移恢复"]
+    G6 --> P71["Phase 7 第一批<br/>10b8d99 已落地<br/>真实 WSS + 10 类预设"]
+    P71 --> P72["Phase 7 第二批<br/>核心日常 / 9 类批量<br/>前端配置与日志筛选 / 真机联调准备"]
+    P72 --> G7["G7 验收<br/>代码全量门禁 + 真实服首测<br/>docs/api/G7-VERIFICATION.md"]
+    G6 -.仅条件触发.-> GF["GameFrame 兼容岛<br/>ADR 0005 单独评审"]
 ```
 
 依赖规则：
 
-1. **先收尾，再开工。** 原生 Redis 与 G1 记录先处理；T9 可与 Phase 5 并行。
-2. **协议先于真实执行。** P5-2 不通过，P5-3 只能使用 Mock 执行器，不得连接真实游戏服务器。
-3. **SSE 不绕开鉴权。** 使用可携带 Bearer 的流式请求或短期流票据；不得把 Access Token 拼进 URL；轮询降级保留到 SSE 稳定。
-4. **G5 + T9 才能进入 Phase 6。** G5 未通过、T9 未完成或回滚/恢复步骤未评审前，不做真实流量切换。
-5. **兼容岛是条件项。** 只有在 P5-2/P5-3 就绪且仍需要浏览器实时游戏视图时，才按 ADR 0005 单独评审；它不阻塞 G5。
+1. **先完成 P7-2，再判定 G7。** 第二批代码与测试未完成前，不把目标契约写成「已通过」。
+2. **服务端状态优先。** 日常、挂机、BOSS、领奖、黑市、兑换码、爬塔等都必须先读服务端快照；不得用本地缓存或个人设备时间推断写操作。
+3. **结果未知不重发。** 写后超时/断连必须转 `UNKNOWN` 并终止 Run；只有服务端明确拒绝的幂等/非副作用错误码才允许按契约跳过或有界恢复。
+4. **凭据零泄露。** 日志、SSE、异常、审计 `detail`、前端响应不得包含明文凭据、`?p=...` 或完整密钥；Token 只允许微信扫码获取。
+5. **兼容岛是条件项。** GameFrame 不影响 G7；没有浏览器实时游戏视图需求时继续延后。
 
-## 3. Phase 5：Java Worker 与 BON 协议
+---
 
-目标：把游戏协议、队列执行和日志流从浏览器控制面中分离，做到「关闭浏览器后任务仍能执行、多个 Worker 不重复执行、协议字节与旧实现一致」。
+## 3. Phase 5（历史记录，已完成）
 
-### 3.1 任务拆解
+Phase 5 的目标是把游戏协议、队列执行和日志流从浏览器控制面分离。G5 已通过，验收记录见 `docs/api/G5-VERIFICATION.md`。
 
-| 任务 | 内容 | 验收标准 |
+| 任务 | 已落地内容 | 验收证据 |
 |---|---|---|
-| P5-1 `game-protocol` 模块 | 在 `backend/pom.xml` 增加 `game-protocol` 模块；模块不依赖 Spring Web；承接 BON 编解码、三通道封装与命令注册表；评估并迁移可复用的 `BonCodec`、`GameEnvelopeCodec` 对拍资产 | 模块可独立测试；现有 `WechatProtocolCodecTest` 回归通过；无循环依赖、无 Spring Web 依赖 |
-| P5-2 高频命令黄金样本对拍 | 从旧仓库 `src/utils/bonProtocol.js` 与命令表导出高频命令夹具：明文、`lx`/`x` 封装、响应解析；实现编码、解码、坏帧拒绝与命令注册表映射 | 高频命令逐字节 100% 一致；解码往返一致；坏帧不吞错；测试不依赖外网 |
-| P5-3 SKIP LOCKED Worker | 调度器按计划生成幂等 `PENDING` Run（`UNIQUE(task_id, scheduled_for)`）；Worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 领取；补齐租约续期、过期回收、步骤 checkpoint、取消检查、单调日志序号与 `UNKNOWN` 保护 | 两个 Worker 并发不重复执行；进程崩溃后租约到期可回收；取消在步骤边界生效；步骤结果未知不自动重发；日志与审计无敏感值 |
-| P5-4 SSE 实装与前端切流 | 替换 `GET /api/v1/task-runs/{id}/events` 的 501；Worker 发布事件，API 先订阅 Redis Pub/Sub 再从 PostgreSQL 按 `Last-Event-ID` 补齐并去重；SSE 使用 `id = seq` 与心跳；前端从 2 秒轮询切到 SSE，保留轮询降级 | 断线重连无丢失、无重复；浏览器关闭后后台仍执行；Access Token 不出现在 URL；现有 `TaskRunIntegrationTest` 的 501 断言改为流式断言；轮询降级可用 |
-| P5-5 G5 验收与文档 | 将黄金样本、多 Worker 并发、租约回收、取消/checkpoint、SSE 重连纳入自动化；产出 `docs/api/G5-VERIFICATION.md` 并回填本文件附录 A | 后端 `clean verify` 与前端 E2E 全绿；验证记录包含结论、证据、边界、复现；测试类、文件与运行命令可复现 |
+| P5-1 `game-protocol` | 独立 Maven 模块：BON 编解码、Envelope、`lx`/`x`/`xtm` 封装、184 条命令注册表、LZ4 兼容压缩 | `GoldenProtocolParityTest` 7/7；`WechatProtocolCodecTest` 4/4 |
+| P5-2 高频命令黄金对拍 | 导出旧仓库夹具；逐字节对拍、坏帧拒绝、响应别名解析 | 夹具含 BON 8、lx 3、x 3、代表命令 21、全量命令 184、响应 3；测试通过 |
+| P5-3 SKIP LOCKED Worker | 幂等调度、`FOR UPDATE SKIP LOCKED` 领取、租约续期/回收、步骤检查点、取消边界、`UNKNOWN` 保护、Redis 事件发布 | `TaskWorkerIntegrationTest` 6/6；G5 记录 |
+| P5-4 SSE 与前端切流 | `GET /api/v1/task-runs/{id}/events`；`Last-Event-ID` 补齐、实时去重、心跳、Nginx 无缓冲；前端 SSE + 2 秒轮询降级 | `TaskRunSseIntegrationTest` 2/2；前端 `useRunLogs` 与 E2E 覆盖 |
+| P5-5 / G5 | 验收记录、文档回填与全量门禁 | `docs/api/G5-VERIFICATION.md` |
 
-### 3.2 关键实现边界
+Phase 5 当时保留的边界中，**真实游戏 WebSocket 会话未启用**已由 Phase 7 第一批解除；仍保留的边界有：`xtm` 通道依赖旧版外部 `XXTEA` 注入（Java 默认透传并预留 SPI）、SSE 建订极短竞态窗口、调度以 `max(scheduled_for)` 为游标、GameFrame 兼容岛按 ADR 0005 延后。
 
-- **协议先于 Worker。** P5-2 不通过，P5-3 只能使用 Mock 执行器，不得连接真实游戏服务器。
-- **PostgreSQL 仍是任务真相源。** Redis 只用于事件、会话和限流；不得用 Redis 列表替代 `scheduled_task_runs` 的持久状态。
-- **SSE 鉴权沿用 Bearer。** 原生 `EventSource` 不能直接设置 `Authorization`；应使用可携带 Bearer 的流式 fetch 或单独设计的短期流票据，不能把 Access Token 拼进查询串。
-- **副作用不盲目重试。** 步骤结果未知时标记 `UNKNOWN`，等待人工或下一轮判定，不自动重复发送可能产生副作用的命令。
-- **日志零泄露。** 任务日志、SSE 事件和审计 detail 都不得包含游戏凭据、平台 Token 或完整密钥。
+## 4. Phase 6（历史记录，已完成）
 
-## 4. Phase 6：容器化部署与切换
+G6 已通过，验收记录见 `docs/api/G6-VERIFICATION.md`，运维手册见 `docs/ops/DEPLOYMENT-AND-BACKUP.md` 与 `docs/ops/CANARY-AND-ROLLBACK.md`。
 
-目标：形成可重复构建、可备份恢复、可灰度回滚的生产部署，而不是只把本地服务塞进一个容器。
-
-### 4.1 任务拆解
-
-| 任务 | 内容 | 验收标准 |
+| 任务 | 已落地内容 | 验收摘要 |
 |---|---|---|
-| P6-1 多阶段镜像与编排 | 新增后端/前端多阶段 Dockerfile、`compose.yaml`、`.env.example`；API 与 Worker 共用后端镜像，用 `prod,api` / `prod,worker` 区分，Worker 设置 `SPRING_FLYWAY_ENABLED=false`；PostgreSQL/Redis 使用持久卷与健康检查，密钥只经环境变量或密钥管理注入 | 镜像可重复构建；栈可健康启动；数据卷持久化；端口不暴露公网；镜像与配置中无明文密钥 |
-| P6-2 Nginx 同源反代 | Nginx 托管前端静态文件，`/api/v1/**` 反代到 `api:8080`；SSE 配置 `proxy_buffering off` 与 `proxy_read_timeout 3600s`；生产关闭 `/doc.html`、`/v3/api-docs` 并设置 `XYZW_API_DOCS_ENABLED=false` | Refresh Cookie 同源可用；SSE 不被缓冲；生产文档入口返回 404；安全头生效 |
-| P6-3 真实迁移与恢复演练 | 在预发或隔离环境用真实旧数据跑 T9：preview → confirm → 对账；执行 `pg_dump` 备份、恢复演练和回滚快照；记录实测 RPO/RTO | 对账不变量成立；报告 `secretScan.leaks=0`；恢复后数据可用；实测值对照基线 RPO ≤ 24h、RTO ≤ 4h |
-| P6-4 灰度切换与回滚 | 保留旧仓库/旧后端只读回滚窗口；按用户或任务小流量切换；监控 5xx、Refresh 重放、队列积压和 Worker 租约超时；写清扩量阈值、回滚阈值和负责人 | 达到观察窗口后再扩量；触发阈值时能切回旧链路；切换与回滚步骤有实际演练记录 |
-| P6-5 G6 验收与运维文档 | 将实际执行过的构建、部署、备份恢复、灰度与回滚命令写入 `docs/ops/`；产出 G6 验收记录并回填本文件附录 A | G6 记录只写实际执行的命令与证据；从干净环境可按文档复现；未经验证的占位命令不得写成通过 |
+| P6-1 多阶段镜像与编排 | 前后端多阶段 Dockerfile、`compose.yaml`、`.env.example`、`application-api.yml` / `application-worker.yml` | 6 容器 healthy；PG/Redis/API/Worker 不暴露宿主机端口；重启保留命名卷数据 |
+| P6-2 Nginx 同源反代 | 静态托管、SPA 回退、`/api/v1/**` 代理、SSE `proxy_buffering off`、`3600s` 读超时、文档/Actuator 返回 404 | 安全头、同源 Refresh Cookie、SSE 分时抵达和 `Last-Event-ID` 补齐实测通过 |
+| P6-3 真实迁移与恢复演练 | `backup-postgres.ps1`、`restore-postgres.ps1`、`grant-admin.ps1`；隔离生产栈迁移、备份、灾难模拟与恢复 | 备份 `41,423 B` / `7.34s`；恢复 **RTO `16.49s`**；抽样 `reveal` 一致；`secretScan.leaks=0` |
+| P6-4 灰度切换与回滚 | Stage 0～3 观察窗、阈值与回滚手册 | 完成停写/恢复与重建演练；生产实际放量待上线窗口执行 |
+| P6-5 / G6 | 验收记录、`docs/00-README.md`、`README.md` 与本文件回填 | 后端 167/167、前端 39/39、E2E 15/15、迁移 3/3、compose 校验与镜像构建通过 |
 
-### 4.2 进入 Phase 6 前必须满足
+## 5. Phase 7 第二批任务拆解（待实施）
 
-- G5 通过，且至少完成一次多 Worker 并发与租约回收演练；
-- SSE 重连与前端轮询降级路径在浏览器中验证；
-- T9 真实后端联调完成，迁移报告 `secretScan.leaks=0`；
-- 旧仓库/旧后端的只读回滚窗口和备份恢复步骤已评审。
+目标与完整契约见 `docs/08-PHASE7-GAME-EXECUTOR-PLAN.md`；本表只做推进顺序和完成标准摘要。
 
-## 5. 收尾项
+| 顺序 | 任务块 | 必做内容 | 完成标准 |
+|---|---|---|---|
+| 1 | 核心日常闭环（高优先级） | `presetteam_getinfo` BFS 解析、`presetteam_saveteam` 切换与 `try/finally` 恢复；`system_getdatabundlever` + 不可变官方 `config.json` 缓存；用 `role.dailyTask` 补差并领取 `task_claimdailypoint` / `task_claimdailyreward`（及周常）；竞技场（服务端时间 UTC+8、六点至二十二点、目标选择与战斗）；军团/每日 BOSS 次数与今日 BOSS ID | 服务端状态驱动；阵容取消/失败也恢复；日志无凭据；注入 WS 测试覆盖成功、失败、取消、`UNKNOWN` |
+| 2 | 9 类高频批量专项动作（中优先级） | `climb_tower`、`climb_weird_tower`、`batch_fish`、`batch_recruit`、`black_market_sync`、`redeem_codes`、`boss_tower`、`camp_challenge`、`legacy_claim`；幂等错误码跳过、步骤边界取消、可配置命令间隔 | 每个动作有参数约束、命令序列、回读/校验和单元/集成测试；写后未知不重发 |
+| 3 | 前端配置与观测 | `TemplatesPage` 表单化参数 + 高级 JSON 双向同步、19 个预设覆盖、64KB 实时校验；`RunDetailPage` SSE/轮询模式指示与级别/关键词/账号筛选；评估 Token 保险箱一键 `role_sync` 探活 | 单测、E2E、Kettu 浏览器真实页面验证 0 控制台错误；不引入非微信扫码的 Token 入口 |
+| 4 | 真机联调准备与验收 | 扩展 `GameSessionAndWorkerIntegrationTest`；全量门禁；更新 `docs/07-NEXT-STEPS.md`；按 `docs/ops/LIVE-GAME-DEBUG-GUIDE.md` 用测试号先跑 `role_sync` 与 `hang_up_claim` 核对真实协议字段 | 后端、前端、E2E、迁移、compose 全绿；`docs/api/G7-VERIFICATION.md` 只在实跑后生成 |
+
+可选增强（不作为 G7 阻断项）：`POST /api/v1/game-tokens/{id}/connectivity-checks`，由后端创建一次性 `role_sync` Run 并返回 `runId`。若实施，必须同步导出 OpenAPI 并运行 `pnpm generate:api`；不实施则使用本手册的手工 `role_sync` 计划路径。
+
+---
+
+## 6. 收尾项
 
 | 收尾项 | 当前事实 | 执行动作 | 完成标准 |
 |---|---|---|---|
-| 管理员停用原生 Redis | 本机 `Redis` 仍为 `Running / Automatic`；端口隔离已生效 | 在管理员终端执行 `docs/ops/2026-12-16-redis-windows-service.md` 中的命令，并把输出补录到该文件 | `Status = Stopped`、`StartType = Manual`；后端 local profile 仍连接 Docker Redis 的 `16379` |
-| 跑 T9 真实后端联调 | 迁移工具单测 3/3 通过；真实后端联调 **NOT RUN** | 启动 local 后端，按 `docs/migration/README.md` 用规范化快照执行 preview → confirm → 对账 | 退出码 0；对账不变量成立；报告 `secretScan.leaks=0`；报告与日志无凭据明文 |
-| 补 G1 执行记录 | `02` 中 S4～S7、S9 为空；S8 的 GitHub 实际执行结果待核对 | 依据真实提交、CI 或本地运行证据回填 `02` 执行记录表，补记 S4～S7、S9 与 S8 结果 | 不再有空记录；每行都有日期、实际结果与异常处置；不阻断 Phase 5 |
-| GameFrame 兼容岛 | ADR 0005 已决定 Phase 4 不迁入；当前无 `public/game/**`、`GameFrame`、`/game` | P5-2/P5-3 就绪后，如仍需要浏览器实时游戏视图，再单独评审并补 ADR；否则保持延后 | 结论明确；若实施，凭据一次性、短时效、最小权限，iframe 隔离，不写入 `localStorage` / `sessionStorage` / IndexedDB，不进入 `user_storage` 云同步，不重新引入 `/api/hortor-ucenter` 或手机号验证码登录 |
+| 管理员停用原生 Redis | 本机 `Redis` 可能仍为 `Running / Automatic`；Docker 开发 Redis 已映射到 `16379` | 在管理员终端执行 `docs/ops/2026-12-16-redis-windows-service.md` 中的命令，并把输出补录到该文件 | `Status = Stopped`、`StartType = Manual`；后端 local profile 仍连接 Docker Redis 的 `16379` |
+| GameFrame 兼容岛 | ADR 0005 已决定不迁入；真实游戏 WSS 会话已由 Phase 7 第一批落地 | 如无浏览器实时游戏视图需求继续延后；需要时另做 ADR 评审 | 结论明确；不阻塞 G7；若实施须满足一次性短时效、最小权限、iframe 隔离、不得存入浏览器持久存储或重新引入手机号登录 |
+| T9 真实后端联调 | **已闭环**（2026-12-18）：local 与生产栈完成 preview → confirm → reveal 抽样 → 对账，`secretScan.leaks=0` | 无 | 保留在 `docs/api/G6-VERIFICATION.md` 作为证据 |
+| G1 执行记录 | **已闭环**（2026-12-18）：`docs/02-SCAFFOLD-EXECUTION-PLAN.md` S4～S9 与 G1 记录已补齐 | 无 | 无空记录 |
 
-管理员停用原生 Redis 的命令（来自现有 ops 记录）：
+## 7. 验收门禁与命令
 
-```powershell
-Stop-Service -Name Redis -Force
-Set-Service -Name Redis -StartupType Manual
-Get-Service Redis
-```
+以下命令按仓库现有脚本核对；实际验收时记录真实输出与版本，不把未执行命令写成通过。
 
-## 6. 验收门禁与命令
-
-以下命令来自现有 `backend/pom.xml`、`frontend/package.json`、CI 工作流与 G4 验收记录。编写本篇时实际重跑了迁移工具单测和 `compose.dev.yaml` 配置校验；其余命令按仓库文件与既有 G4 记录核对。路线图不把未执行命令当成验收结论。
-
-### 6.1 当前可复制的门禁命令
+### 7.1 可复制门禁命令
 
 ```powershell
 # 从仓库根目录开始
@@ -149,17 +134,12 @@ cd backend
 .\mvnw.cmd clean verify -B -ntp
 cd ..
 
-# 前端四件套 + E2E
+# 前端四件套 + E2E 三轮稳定复跑
 cd frontend
 pnpm lint
 pnpm typecheck
 pnpm test
 pnpm build
-pnpm test:e2e
-cd ..
-
-# 稳定性复跑（沿用 G4 的 3 轮）
-cd frontend
 pnpm exec playwright test --repeat-each=3
 cd ..
 
@@ -180,41 +160,37 @@ pnpm generate:api
 cd ..
 ```
 
-`pnpm generate:api` 在临时目录固定使用 TypeScript 5.9.3 与 openapi-typescript 7.13.0 生成 `frontend/src/types/api.gen.ts`。执行后检查契约与生成类型的 diff，并一起提交。
+`pnpm generate:api` 通过临时目录固定使用 TypeScript 5.9.3 与 openapi-typescript 7.13.0 生成 `frontend/src/types/api.gen.ts`（读取 `docs/api/openapi-v1.json`）。执行后检查契约与生成类型的 diff，并一起提交。
 
-### 6.2 G5 / G6 通过标准
-
-G4 已通过，不在本文重复设门禁；当前基线证据见 `docs/api/G4-VERIFICATION.md`。
+### 7.2 G7 通过标准
 
 | 门禁 | 通过标准 | 证据落点 |
 |---|---|---|
-| **G5** | 高频命令黄金样本逐字节 100% 一致；解码往返与坏帧拒绝通过；两个 Worker 并发不重复执行；租约回收、取消、checkpoint 生效；关闭浏览器后任务继续；SSE 重连无丢失、无重复且保留轮询降级；日志与审计零敏感值；后端 `clean verify` 与前端 E2E 全绿 | `docs/api/G5-VERIFICATION.md`（P5-5 产出），并回填本文件附录 A |
-| **G6** | 多阶段镜像可重复构建；compose 栈健康启动；Nginx 同源反代、SSE 不缓冲、生产文档入口 404；真实迁移对账与 `secretScan.leaks=0`；备份恢复演练通过并记录 RPO/RTO；灰度与回滚路径可执行 | `docs/ops/` 的运行记录与 G6 验收记录，并回填本文件附录 A |
+| **G7-核心日常** | 阵容 BFS 与 `try/finally` 恢复、`system_getdatabundlever` + 不可变 `config.json`、`role.dailyTask` 三态补差、积分/活跃度领奖、竞技场（服务端 UTC+8）、军团/每日 BOSS 均有实现与自动化测试 | `GameSessionAndWorkerIntegrationTest`、相关单测、`docs/api/G7-VERIFICATION.md` |
+| **G7-批量专项** | 9 类动作按统一契约实现；写命令遵守幂等跳过、取消检查、命令间隔、写后校验与 `UNKNOWN` 不重发 | 后端集成测试、真实服首测记录或边界说明 |
+| **G7-前端** | 模板表单/高级 JSON 双向同步、19 项预设、64KB 校验、Run SSE/轮询模式与级别/关键词/账号筛选；Token 探活若实施需有对应测试 | 前端单测、Playwright E2E、Kettu 浏览器实际验证 |
+| **G7-全量门禁** | `backend` clean verify、前端 lint/typecheck/test/build、Playwright `--repeat-each=3`、迁移工具 `node --test`、compose config 全绿 | `docs/api/G7-VERIFICATION.md` 的证据表 |
+| **G7-零泄露** | `task_logs`、`audit_logs`、SSE、异常、前端响应与本地控制台均无凭据、`?p=` 或完整密钥；Token 唯一入口仍为微信扫码 | 安全扫描结果、测试断言、`docs/ops/LIVE-GAME-DEBUG-GUIDE.md` 第 6.3 节 |
 
-### 6.3 验收记录结构
+> 只有代码实现完成、上述证据真实存在、且 `docs/api/G7-VERIFICATION.md` 按「结论 → 证据 → 边界与遗留 → 复现」写完，才能把 Phase 7 第二批标为完成。
 
-- G5/G6 验收记录沿用 `docs/api/G3-VERIFICATION.md`、`docs/api/G4-VERIFICATION.md` 的四段式：**结论 → 证据 → 边界与遗留 → 复现**。
-- 如需新的架构或边界决策（例如 GameFrame 兼容岛、部署取舍），沿用 `docs/adr/0004-auth-session-hardening.md` 的三段式：**背景 → 决策 → 影响**。
-- Phase 6 的命令只在 Dockerfile、`compose.yaml`、Nginx 配置和运维脚本实际落地并执行后写入 G6 记录；不要提前复制不存在的命令。
-
-## 7. 风险与依赖
+## 8. 风险与依赖
 
 | 风险 | 影响 | 缓解措施 |
 |---|---|---|
-| 逆向 BON/LZ4/三通道封装字节与原版有细微差异 | Worker 发出的命令被游戏服务器拒绝，或响应解析错误 | 先做 P5-2 黄金样本逐字节对拍；保留失败样本与 diff；对拍未过不接真实连接 |
-| SSE 从轮询切流后鉴权、代理缓冲或断线重连处理不当 | 日志中断、重复、泄露 Access Token 或页面卡死 | 使用 Bearer 流式请求而非 URL Token；事件 `id = seq`；按 `Last-Event-ID` 从 PostgreSQL 补齐；保留 2 秒轮询降级；Phase 6 的 Nginx 关闭缓冲 |
-| 多 Worker 租约或领取实现错误 | 同一 Run 被执行两次，或崩溃后永久卡住 | `FOR UPDATE SKIP LOCKED` 领取；租约续期与过期回收；步骤幂等与 `UNKNOWN` 保护；并发集成测试 |
-| 真实迁移或灰度切换失败 | 旧数据丢失、凭据泄露或无法回滚 | 先预览后确认；对账不变量；密钥扫描；备份恢复演练；保留旧链路只读回滚窗口；按小流量逐步放量 |
-| T7 暂缓兼容岛后产品突然需要实时游戏页 | Phase 5 范围反弹，拖住 G5 | ADR 0005 明确触发条件；P5-2/P5-3 就绪后再单独评审；不作为 G5 阻塞项；若走 WebSocket 网关另做威胁评估 |
-| OpenAPI 与前端类型漂移 | 前端类型错误或联调失败 | 每次后端接口变更后重新生成 `api.gen.ts` 并检查 diff；当前 CI 尚无契约漂移检查，后续补入 |
+| 真实游戏协议字段在多版本/多入口下漂移 | 阵容、日常、BOSS 读错字段导致误写或漏做 | 先按 `docs/ops/LIVE-GAME-DEBUG-GUIDE.md` 用测试号跑 `role_sync`/`hang_up_claim`；BFS/宽容解析；字段异常时停止写操作 |
+| 凭据经 URL、日志、异常或审计泄露 | 账号被盗、红线失守 | 仅 `TokenCipher`/`GameSessionManager` 内存解密；`maskedEndpoint` 去 query；不要引入任何全量响应日志；自动化 leak scan |
+| 写命令结果未知时重试 | 重复领奖、重复战斗、状态不可控 | `GameCommandUncertainException` → `UNKNOWN` → Run 停止；任何恢复/重试都限定于服务端明确拒绝的幂等/无副作用情况 |
+| 多人/多 Worker/多标签并发同一账号 | 重复操作、限流、阵容互相覆盖 | 当前信号量为 Worker 进程内；Run 作用域复用、单账号同 Run 顺序执行，联调保持单 Worker；多 Worker 同账号串行需在第二批补分布式锁 |
+| `config.json` 或本地缓存被当成进度源 | 日常跳过/重复 | 只缓存不可变官方配置；每次以 `role_getroleinfo`/查询命令为状态真相源 |
+| 前端表单覆盖未知 JSON 键或 `steps` | 用户配置丢失 | 表单按已知键合并；未知键保留；`steps` 使用高级 JSON 并提示；保存前 64KB 校验 |
+| 日志筛选绕过后端权限或重新订阅 SSE | 漏日志、丢 `seq`、额外连接 | 筛选在客户端内存日志上进行；SSE 继续 Bearer 流式请求与 `Last-Event-ID`；不把 Access Token 放 URL |
+| OpenAPI 与前端类型漂移 | 类型错误或联调失败 | 仅在接口变更时重新导出 `docs/api/openapi-v1.json` 并执行 `pnpm generate:api`，检查 diff |
+| 真实生产误操作 | 账号风险、线上污染 | 本阶段只本地/受控测试号；不部署、不切流量；不 `git push` 除非用户明确要求 |
 
-关键依赖：
+---
 
-- P5-3 的真实执行依赖 P5-2 对拍通过；P5-3 之前只允许 Mock 执行器。
-- G5 依赖 P5-1～P5-4 的自动化证据；SSE 未稳定前不能关闭轮询降级。
-- Phase 6 依赖 G5、T9、SSE 浏览器验证与回滚/恢复评审；GameFrame 兼容岛不阻塞 G5 或 Phase 6。
-
-## 附录 A：执行记录模板
+## 附录 A：执行记录
 
 每完成一项就回填；**未过门禁不得写「完成」**。验收结果写实际命令、测试数量或证据文件路径。
 
@@ -233,5 +209,11 @@ G4 已通过，不在本文重复设门禁；当前基线证据见 `docs/api/G4-
 | P6-3 真实迁移与恢复演练 | 2026-12-18 | 新增 `scripts/ops/{backup-postgres,restore-postgres,grant-admin}.ps1`；在隔离生产栈执行首管理员授权 → T9 迁移 → `pg_dump` 备份 → 模拟 `TRUNCATE users CASCADE` → `pg_restore` 恢复 → `reveal` 解密核验 | 恢复前必须停 `worker`/`api` 并断开残留会话再重建目标库，否则 `DROP DATABASE` 会因活动连接失败 | 备份 `7.34s`（`41,423 B` + SHA-256）；恢复 **RTO = `16.49s`**（基线 ≤ 4h）；恢复后登录、数据与 AES-256-GCM `reveal` 100% 一致；`secretScan.leaks=0` |
 | P6-4 灰度切换与回滚 | 2026-12-18 | 产出 `docs/ops/CANARY-AND-ROLLBACK.md`（Stage 0～3 灰度观察窗、5xx/Refresh 重放/队列积压/租约超时阈值、角色职责与分钟级回滚步骤）；完成停写/恢复与重建演练 | 切回旧链路前必须先 `stop worker` 防止新旧调度器并发操作同一游戏账号 | 演练通过；生产上线窗口按文档逐档放量 |
 | P6-5 / G6 | 2026-12-18 | 产出 `docs/ops/DEPLOYMENT-AND-BACKUP.md` 与 `docs/api/G6-VERIFICATION.md`；回填 `docs/00-README.md`、`README.md` 与本附录 | 全量回归复核所有自动化门禁 | 后端 `167/167`（game-protocol 7 + app 160）；前端 `39/39`；E2E `15/15`；迁移工具 `3/3`；compose 校验与镜像构建全绿 |
-| Phase 7 真实游戏 WSS 会话与业务执行器 | 2026-12-18 | 新增 `integration.game`（`GameCredentialParser` + SSRF 白名单、`GameErrorCodes`、`JdkWebSocketGameSession` 二进制分片/单调 `ack`/连续 `wireSeq`/定时心跳/超时 UNKNOWN、`GameSessionManager` 全局并发信号量与 Run 作用域复用）、`HangUpSlotCalculator`、`GameActionExecutor`（10 类高频预设 + 通用 `game` 单命令）与前端任务模板一键预设填充 | ① JDK `WebSocket.sendBinary` 不允许并发写，以 `sendLock` 串行化心跳与业务帧；② 仅显式 `type=game/game_action` 或新预设 `kind` 触发真实外连，保留既有 `daily`/`sign_in` 空配置测试向后兼容 | 后端 `173/173`（新增嵌入式 RFC 6455 二进制 WS 集成测试 3 + 凭据/挂机单测 3）；前端单测 `40/40`；E2E `15/15`；Kettu 浏览器核验模板预设交互通过 |
+| Phase 7 第一批（P7-1）真实游戏 WSS 会话与业务执行器 | 2026-12-18 | 新增 `integration.game`（`GameCredentialParser` + SSRF 白名单、`GameErrorCodes`、`JdkWebSocketGameSession` 二进制分片/单调 `ack`/连续 `wireSeq`/定时心跳/超时 UNKNOWN、`GameSessionManager` Worker 进程内并发信号量与 Run 作用域复用）、`HangUpSlotCalculator`、`GameActionExecutor`（10 类高频预设 + 通用 `game` 单命令）与前端任务模板一键预设填充 | ① JDK `WebSocket.sendBinary` 不允许并发写，以 `sendLock` 串行化心跳与业务帧；② 仅显式 `type=game/game_action` 或新预设 `kind` 触发真实外连，保留既有 `daily`/`sign_in` 空配置测试向后兼容 | 后端 `173/173`（新增嵌入式 RFC 6455 二进制 WS 集成测试 3 + 凭据/挂机单测 3）；前端单测 `40/40`；E2E `15/15`；Kettu 浏览器核验模板预设交互通过 |
+| Phase 7 第二批契约与联调手册 | 2026-12-18 | 新增 `docs/08-PHASE7-GAME-EXECUTOR-PLAN.md` 与 `docs/ops/LIVE-GAME-DEBUG-GUIDE.md`；更新 `docs/00-README.md`、`README.md` 与本文，统一 Phase 7 第一批/第二批口径、目标 Schema、测试矩阵与 G7 门禁 | 必须明确区分「第一批已落地」与「第二批目标契约」；不得提前生成 `docs/api/G7-VERIFICATION.md` | 文档已落盘；后端/前端实现与 G7 全量门禁仍待实施后回填 |
+| P7-2A 核心日常闭环 | 待实施 | 阵容 BFS/切换恢复、官方配置缓存、`role.dailyTask` 补差、积分/活跃度领奖、竞技场、军团/每日 BOSS | — | 待实现与测试；目标契约见 `docs/08-PHASE7-GAME-EXECUTOR-PLAN.md` 第 3 节 |
+| P7-2B 9 类高频批量动作 | 待实施 | `climb_tower`、`climb_weird_tower`、`batch_fish`、`batch_recruit`、`black_market_sync`、`redeem_codes`、`boss_tower`、`camp_challenge`、`legacy_claim` | — | 待实现与测试；目标契约见 `docs/08-PHASE7-GAME-EXECUTOR-PLAN.md` 第 4 节 |
+| P7-2C 前端可视化与观测 | 待实施 | 模板表单化 + 高级 JSON 双向同步、补齐/新增预设、Run 日志模式与级别/关键词/账号筛选、Token 探活评估 | — | 待实现、单测、E2E 与 Kettu 浏览器核验；目标契约见第 5 节 |
+| P7-2D 测试与真机联调准备 | 待实施 | 扩展 `GameSessionAndWorkerIntegrationTest`；按 `docs/ops/LIVE-GAME-DEBUG-GUIDE.md` 使用测试号跑 `role_sync` 与 `hang_up_claim` 核对真实服字段 | — | 待实现后执行；全量门禁全绿后方可生成 `docs/api/G7-VERIFICATION.md` |
+| P7-2 / G7 | 待实施 | 完成 Phase 7 第二批并汇总验收证据 | 不得将未执行门禁写成通过 | 待完成；四段式验收记录落点 `docs/api/G7-VERIFICATION.md` |
 | GameFrame 兼容岛（仅触发时） |  | 按 ADR 0005 保持延后 |  |  |
