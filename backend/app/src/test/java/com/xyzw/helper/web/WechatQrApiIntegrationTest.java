@@ -289,6 +289,72 @@ class WechatQrApiIntegrationTest {
                 .andExpect(jsonPath("$.code").value("WECHAT_QR_RATE_LIMITED"));
     }
 
+    @Test
+    void concurrentPollDoesNotDeleteConfirmedSessionBeforeConfirm() throws Exception {
+        UserEntity alice = createUser("alice_concurrent");
+        String wxCode = "wx-code-concurrent";
+        when(gateway.fetchQrCode()).thenReturn(
+                new WechatGameGateway.QrFetchResult("wx-uuid-concurrent", "data:image/png;base64,AAA="));
+
+        java.util.concurrent.CountDownLatch enteredFirstPoll = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch releaseFirstPoll = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger pollCalls = new java.util.concurrent.atomic.AtomicInteger();
+        when(gateway.pollQrStatus("wx-uuid-concurrent")).thenAnswer(inv -> {
+            if (pollCalls.incrementAndGet() == 1) {
+                enteredFirstPoll.countDown();
+                releaseFirstPoll.await(3, java.util.concurrent.TimeUnit.SECONDS);
+                return new WechatGameGateway.QrPollResult(
+                        WechatGameGateway.PollStatus.CONFIRMED, wxCode, "并发测试号");
+            }
+            // 若发生并发穿透，微信会对已消费 uuid 返回过期；串行化后不应走到此处
+            return new WechatGameGateway.QrPollResult(WechatGameGateway.PollStatus.EXPIRED, null, null);
+        });
+        when(gateway.loginHortor(wxCode)).thenReturn(Map.of("uid", "u-c1"));
+        when(gateway.fetchServerRoles(any())).thenReturn(List.of(
+                new WechatGameGateway.WechatGameRole("role-c1", 1000127L, 100L, 1, "100服", "并发角色", 12345L)));
+        when(gateway.exchangeRoleAuth(any())).thenReturn(Map.of("token", "role-secret-c1", "roleId", "role-c1"));
+
+        MvcResult created = mvc.perform(post("/api/v1/game-tokens/wechat-qr/sessions").header(AUTH, bearer(alice)))
+                .andExpect(status().isOk())
+                .andReturn();
+        UUID sessionId = UUID.fromString(mapper.readTree(created.getResponse().getContentAsString())
+                .get("data").get("sessionId").asString());
+
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var first = pool.submit(() -> mvc.perform(
+                            get("/api/v1/game-tokens/wechat-qr/sessions/" + sessionId).header(AUTH, bearer(alice)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.status").value("CONFIRMED"))
+                    .andReturn());
+            assertTrue(enteredFirstPoll.await(3, java.util.concurrent.TimeUnit.SECONDS));
+
+            var second = pool.submit(() -> mvc.perform(
+                            get("/api/v1/game-tokens/wechat-qr/sessions/" + sessionId).header(AUTH, bearer(alice)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.status").value("CONFIRMED"))
+                    .andReturn());
+            Thread.sleep(100);
+            releaseFirstPoll.countDown();
+
+            first.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            second.get(5, java.util.concurrent.TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        // 上游微信只应被查询一次，且会话仍保留 CONFIRMED 可正常 confirm 入库
+        assertEquals(1, pollCalls.get());
+        mvc.perform(post("/api/v1/game-tokens/wechat-qr/sessions/" + sessionId + "/confirm")
+                        .header(AUTH, bearer(alice))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"selections":[{"roleId":"role-c1","serverId":1000127,"accountName":"并发角色-1-role-c1"}]}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].accountName").value("并发角色-1-role-c1"));
+    }
+
     private UserEntity createUser(String username) {
         UserEntity user = new UserEntity();
         user.setId(UUID.randomUUID());

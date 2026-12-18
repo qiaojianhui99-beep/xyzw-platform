@@ -16,7 +16,9 @@ import org.springframework.web.client.RestClientException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import java.net.SocketTimeoutException;
 import java.net.http.HttpClient;
+import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
@@ -96,12 +98,17 @@ public class HttpWechatGameGateway implements WechatGameGateway {
      * 上游为普通 HTML/图片/二进制接口，统一关闭自动压缩协商，按 identity 读取。
      */
     static RestClient buildRestClient() {
+        return buildRestClient(Duration.ofSeconds(35));
+    }
+
+    static RestClient buildRestClient(Duration readTimeout) {
         HttpClient jdkClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(5))
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .build();
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(jdkClient);
-        factory.setReadTimeout(Duration.ofSeconds(15));
+        // 微信 /connect/l/qrconnect 为长轮询接口（约 25s 返回 408），readTimeout 须长于单次长轮询周期
+        factory.setReadTimeout(readTimeout);
         factory.enableCompression(false);
         return RestClient.builder().requestFactory(factory).build();
     }
@@ -156,9 +163,26 @@ public class HttpWechatGameGateway implements WechatGameGateway {
             String body = decodeBody(pollResp.getBody(), pollResp.getHeaders().getContentType());
             return parsePollResponse(body);
         } catch (RestClientException e) {
+            // 微信 qrconnect 为长轮询接口：读超时说明仍在等待扫码/确认，返回 PENDING 继续下一轮而非报错
+            if (isReadTimeout(e)) {
+                log.debug("WeChat QR long-poll timed out; keeping session pending");
+                return new QrPollResult(PollStatus.PENDING, null, null);
+            }
             log.warn("Failed to poll WeChat QR status: {}", e.getClass().getSimpleName());
             throw new BusinessException(ErrorCode.WECHAT_QR_UPSTREAM_FAILED, "查询微信扫码状态失败");
         }
+    }
+
+    private static boolean isReadTimeout(Throwable throwable) {
+        Throwable cursor = throwable;
+        int depth = 0;
+        while (cursor != null && depth++ < 10) {
+            if (cursor instanceof HttpTimeoutException || cursor instanceof SocketTimeoutException) {
+                return true;
+            }
+            cursor = cursor.getCause();
+        }
+        return false;
     }
 
     @Override
@@ -336,7 +360,11 @@ public class HttpWechatGameGateway implements WechatGameGateway {
         if ("404".equals(errCode)) {
             return new QrPollResult(PollStatus.SCANNED, null, null);
         }
-        if ("408".equals(errCode) || "402".equals(errCode) || "403".equals(errCode)) {
+        // 微信协议：408 为长轮询等待超时（二维码仍有效，继续轮询）；402=过期、403=用户取消、500=系统错误
+        if ("408".equals(errCode)) {
+            return new QrPollResult(PollStatus.PENDING, null, null);
+        }
+        if ("402".equals(errCode) || "403".equals(errCode) || "500".equals(errCode)) {
             return new QrPollResult(PollStatus.EXPIRED, null, null);
         }
         return new QrPollResult(PollStatus.PENDING, null, null);

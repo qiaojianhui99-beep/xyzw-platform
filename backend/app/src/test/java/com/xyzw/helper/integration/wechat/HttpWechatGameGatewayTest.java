@@ -136,4 +136,30 @@ class HttpWechatGameGatewayTest {
         assertEquals("咸鱼玩家", HttpWechatGameGateway.decodeBody(
                 "咸鱼玩家".getBytes(StandardCharsets.UTF_8), null));
     }
+
+    @Test
+    void pollQrStatusReturnsPendingOnReadTimeoutInsteadOfThrowing() throws IOException {
+        HttpServer slowServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        slowServer.createContext("/connect/l/qrconnect", exchange -> {
+            try {
+                Thread.sleep(600);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+            respond(exchange, "text/html", "window.wx_errcode=408;".getBytes(StandardCharsets.UTF_8));
+        });
+        slowServer.start();
+        try {
+            String slowBase = "http://127.0.0.1:" + slowServer.getAddress().getPort();
+            HttpWechatGameGateway gateway = new HttpWechatGameGateway(
+                    JsonMapper.builder().build(),
+                    HttpWechatGameGateway.buildRestClient(java.time.Duration.ofMillis(150)),
+                    slowBase, slowBase, slowBase);
+
+            WechatGameGateway.QrPollResult result = gateway.pollQrStatus("081abcXYZ");
+            assertEquals(WechatGameGateway.PollStatus.PENDING, result.status());
+        } finally {
+            slowServer.stop(0);
+        }
+    }
 }

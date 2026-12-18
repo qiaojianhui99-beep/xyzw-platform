@@ -37,10 +37,11 @@ export const gameTokensApi = {
       await http.post('/game-tokens/wechat-qr/sessions', undefined, { timeout: 30_000 }),
     ),
 
-  pollWechatQrSession: async (sessionId: string): Promise<WechatQrSession> =>
+  pollWechatQrSession: async (sessionId: string, signal?: AbortSignal): Promise<WechatQrSession> =>
     unwrap<WechatQrSession>(
       await http.get(`/game-tokens/wechat-qr/sessions/${encodeURIComponent(sessionId)}`, {
         timeout: 60_000,
+        signal,
       }),
     ),
 

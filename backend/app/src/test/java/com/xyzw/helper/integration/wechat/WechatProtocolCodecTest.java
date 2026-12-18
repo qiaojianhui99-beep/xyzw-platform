@@ -115,8 +115,14 @@ class WechatProtocolCodecTest {
 
         assertEquals(WechatGameGateway.PollStatus.SCANNED,
                 HttpWechatGameGateway.parsePollResponse("window.wx_errcode=404;").status());
-        assertEquals(WechatGameGateway.PollStatus.EXPIRED,
+        assertEquals(WechatGameGateway.PollStatus.PENDING,
                 HttpWechatGameGateway.parsePollResponse("window.wx_errcode=408;").status());
+        assertEquals(WechatGameGateway.PollStatus.EXPIRED,
+                HttpWechatGameGateway.parsePollResponse("window.wx_errcode=402;").status());
+        assertEquals(WechatGameGateway.PollStatus.EXPIRED,
+                HttpWechatGameGateway.parsePollResponse("window.wx_errcode=403;").status());
+        assertEquals(WechatGameGateway.PollStatus.EXPIRED,
+                HttpWechatGameGateway.parsePollResponse("window.wx_errcode=500;").status());
         assertEquals(WechatGameGateway.PollStatus.PENDING,
                 HttpWechatGameGateway.parsePollResponse("window.wx_errcode=401;").status());
 

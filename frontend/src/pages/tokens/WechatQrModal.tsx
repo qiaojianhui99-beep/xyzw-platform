@@ -105,57 +105,94 @@ function WechatQrSessionModalContent({
     }
   }, [attempt])
 
-  // PENDING / SCANNED 状态下每 1.5s 轮询；标签页隐藏时自动暂停
+  const sessionId = session?.sessionId
+
+  // 按 sessionId 严格单飞串行长轮询（不依赖 status 避免 PENDING→SCANNED 切换产生并发请求）
   useEffect(() => {
-    const id = session?.sessionId
-    const status = session?.status
-    if (!id || (status !== 'PENDING' && status !== 'SCANNED')) {
+    if (!sessionId) {
       return
     }
     let stopped = false
     let inFlight = false
+    let nextTimer: number | null = null
+    let activeController: AbortController | null = null
+
+    const clearTimer = () => {
+      if (nextTimer !== null) {
+        window.clearTimeout(nextTimer)
+        nextTimer = null
+      }
+    }
+
+    const scheduleNext = (delayMs: number) => {
+      if (stopped) return
+      clearTimer()
+      nextTimer = window.setTimeout(() => {
+        nextTimer = null
+        void pollOnce()
+      }, delayMs)
+    }
 
     const pollOnce = async () => {
       if (stopped || inFlight || document.hidden) return
       inFlight = true
+      const controller = new AbortController()
+      activeController = controller
       try {
-        const next = await gameTokensApi.pollWechatQrSession(id)
-        if (stopped) return
-        // 成功后清除上一次轮询的超时/瞬时错误，避免成功界面残留红色错误条
+        const next = await gameTokensApi.pollWechatQrSession(sessionId, controller.signal)
+        if (stopped || controller.signal.aborted) return
         setErrorText(null)
         setSession(next)
         if (next.status === 'CONFIRMED') {
           const roles = next.roles ?? []
           setSelectedKeys(roles.map(roleKey))
+          stopped = true
+          return
         }
+        if (next.status === 'EXPIRED') {
+          stopped = true
+          return
+        }
+        scheduleNext(800)
       } catch (error) {
-        if (!stopped) {
-          const axiosCode = (error as { code?: string } | null)?.code
-          const timedOut =
-            axiosCode === 'ECONNABORTED'
-            || (error instanceof Error && error.message.includes('timeout'))
-          setErrorText(
-            timedOut
-              ? '查询扫码状态超时，正在自动重试…'
-              : apiErrorMessage(error, '查询扫码状态失败'),
-          )
+        if (stopped || controller.signal.aborted) return
+        const axiosCode = (error as { code?: string } | null)?.code
+        if (axiosCode === 'ERR_CANCELED') return
+        const timedOut =
+          axiosCode === 'ECONNABORTED'
+          || (error instanceof Error && error.message.includes('timeout'))
+        if (timedOut) {
+          // 长轮询客户端超时属正常等待，静默立即续轮而不弹出红框打扰
+          scheduleNext(500)
+          return
         }
+        setErrorText(apiErrorMessage(error, '查询扫码状态失败'))
+        scheduleNext(2000)
       } finally {
+        if (activeController === controller) {
+          activeController = null
+        }
         inFlight = false
       }
     }
 
-    const timer = window.setInterval(() => void pollOnce(), 1500)
     const onVisibility = () => {
-      if (!document.hidden) void pollOnce()
+      if (!document.hidden && !stopped && !inFlight) {
+        clearTimer()
+        void pollOnce()
+      }
     }
     document.addEventListener('visibilitychange', onVisibility)
+    scheduleNext(500)
+
     return () => {
       stopped = true
-      window.clearInterval(timer)
+      clearTimer()
+      activeController?.abort()
+      activeController = null
       document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [session?.sessionId, session?.status])
+  }, [sessionId])
 
   const roles = useMemo(() => session?.roles ?? [], [session?.roles])
 
@@ -204,7 +241,7 @@ function WechatQrSessionModalContent({
       dataIndex: 'name',
       key: 'name',
       render: (name: string | undefined, record) => (
-        <Space direction="vertical" size={0}>
+        <Space orientation="vertical" size={0}>
           <Text strong>{name || `角色_${record.roleId}`}</Text>
           <Text type="secondary" style={{ fontSize: 12 }}>
             入库名：{formatRoleNameTemplate(nameTemplate, record)}
@@ -216,7 +253,7 @@ function WechatQrSessionModalContent({
       title: '区服',
       dataIndex: 'serverName',
       key: 'serverName',
-      width: 96,
+      width: 100,
       render: (v: string | undefined) => <Tag>{v || '—'}</Tag>,
     },
     {
@@ -231,10 +268,12 @@ function WechatQrSessionModalContent({
       title: '战力',
       dataIndex: 'power',
       key: 'power',
-      width: 110,
+      width: 148,
       align: 'right',
       render: (v: number | undefined) => (
-        <span className="mono-num">{(v ?? 0).toLocaleString()}</span>
+        <span className="mono-num" style={{ whiteSpace: 'nowrap' }}>
+          {(v ?? 0).toLocaleString()}
+        </span>
       ),
     },
   ]
@@ -253,7 +292,7 @@ function WechatQrSessionModalContent({
       }
       open
       onCancel={onClose}
-      width={isConfirmed ? 680 : 440}
+      width={isConfirmed ? 720 : 440}
       footer={
         isConfirmed ? (
           <Space>
@@ -283,7 +322,7 @@ function WechatQrSessionModalContent({
         <Alert
           type="error"
           showIcon
-          message={errorText}
+          title={errorText}
           style={{ marginBottom: 16 }}
           action={
             <Button size="small" onClick={handleRefresh}>
@@ -356,7 +395,7 @@ function WechatQrSessionModalContent({
             </Tag>
           ) : (
             <Tag icon={<ClockCircleOutlined />} color="default">
-              请使用微信扫一扫登录（有效约 {session?.expiresInSeconds ?? 120} 秒）
+              请使用微信扫一扫登录（有效约 {session?.expiresInSeconds ?? 180} 秒）
             </Tag>
           )}
 
@@ -365,12 +404,12 @@ function WechatQrSessionModalContent({
           </Text>
         </div>
       ) : (
-        <Space direction="vertical" size={14} style={{ width: '100%' }}>
+        <Space orientation="vertical" size={14} style={{ width: '100%' }}>
           <Alert
             type="success"
             showIcon
             icon={<CheckCircleOutlined />}
-            message={`扫码成功${session?.nickname ? `（微信：${session.nickname}）` : ''}，共解析到 ${roles.length} 个游戏角色`}
+            title={`扫码成功${session?.nickname ? `（微信：${session.nickname}）` : ''}，共解析到 ${roles.length} 个游戏角色`}
             description="勾选需要托管的角色后点击“确认加密入库”，服务端将直接换取角色凭据并 AES-256-GCM 加密入库。"
           />
 

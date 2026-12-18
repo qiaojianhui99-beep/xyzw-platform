@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 微信扫码获取游戏 Token 业务（Phase 4 T1 · 方案 A）。
@@ -43,10 +44,13 @@ public class WechatQrService {
 
     static final String PLATFORM_WECHAT = "wechat";
     static final String COMB_USER_FIELD = "wxqr_comb_user";
-    static final Duration PENDING_TTL = Duration.ofSeconds(120);
+    static final Duration PENDING_TTL = Duration.ofSeconds(180);
+    static final Duration SCANNED_MIN_TTL = Duration.ofSeconds(60);
     static final Duration CONFIRMED_TTL = Duration.ofSeconds(300);
     private static final String REDIS_KEY_PREFIX = "wxqr:session:";
     private static final SecureRandom RANDOM = new SecureRandom();
+    /** 按 sessionId 串行化 pollSession，避免并发长轮询在 405 消费 wxUuid 后把已 CONFIRMED 会话误删。 */
+    private final ConcurrentHashMap<UUID, Object> sessionPollLocks = new ConcurrentHashMap<>();
 
     private final WechatGameGateway gateway;
     private final WechatQrRateLimiter rateLimiter;
@@ -106,43 +110,64 @@ public class WechatQrService {
      *   加密暂存 combUser 到 Redis（TTL 300s），并返回脱敏角色列表。
      */
     public WechatQrSessionView pollSession(UUID userId, UUID sessionId) {
-        StoredSession session = requireOwnedSession(userId, sessionId);
-        if ("CONFIRMED".equals(session.status())) {
+        // 先快速校验归属与已确认态，避免不必要的锁竞争
+        StoredSession initial = requireOwnedSession(userId, sessionId);
+        if ("CONFIRMED".equals(initial.status())) {
+            return toView(sessionId, initial);
+        }
+        if ("EXPIRED".equals(initial.status())) {
+            return new WechatQrSessionView(sessionId, "EXPIRED", null, 0, null, List.of());
+        }
+
+        Object lock = sessionPollLocks.computeIfAbsent(sessionId, ignored -> new Object());
+        synchronized (lock) {
+            StoredSession session = requireOwnedSession(userId, sessionId);
+            if ("CONFIRMED".equals(session.status())) {
+                return toView(sessionId, session);
+            }
+            if ("EXPIRED".equals(session.status())) {
+                return new WechatQrSessionView(sessionId, "EXPIRED", null, 0, null, List.of());
+            }
+
+            WechatGameGateway.QrPollResult poll = gateway.pollQrStatus(session.wxUuid());
+            // 写回/删除前再次确认最新状态，防止多实例并发把已 CONFIRMED 会话误删或降级
+            StoredSession latest = readOwnedSessionOrNull(userId, sessionId);
+            if (latest != null && "CONFIRMED".equals(latest.status())) {
+                return toView(sessionId, latest);
+            }
+
+            if (poll.status() == WechatGameGateway.PollStatus.EXPIRED) {
+                deleteSession(sessionId);
+                sessionPollLocks.remove(sessionId, lock);
+                return new WechatQrSessionView(sessionId, "EXPIRED", null, 0, null, List.of());
+            }
+            if (poll.status() == WechatGameGateway.PollStatus.SCANNED) {
+                long remainMs = Math.max(SCANNED_MIN_TTL.toMillis(),
+                        session.expiresAtEpochMs() - System.currentTimeMillis());
+                long nextExpiresAt = System.currentTimeMillis() + remainMs;
+                StoredSession updated = new StoredSession(
+                        session.sessionId(), session.userId(), session.wxUuid(),
+                        "SCANNED", null, List.of(), null, nextExpiresAt);
+                saveSession(sessionId, updated, Duration.ofMillis(remainMs));
+                return toView(sessionId, updated);
+            }
+            if (poll.status() == WechatGameGateway.PollStatus.CONFIRMED) {
+                Map<String, Object> combUser = gateway.loginHortor(poll.code());
+                byte[] loginBin = GameEnvelopeCodec.encodeLx(buildLoginPayload(combUser, null));
+                List<WechatQrRoleView> roles = gateway.fetchServerRoles(loginBin).stream()
+                        .map(WechatQrService::toRoleView)
+                        .toList();
+
+                String encryptedCombUser = encryptCombUser(userId, sessionId, combUser);
+                long expiresAt = System.currentTimeMillis() + CONFIRMED_TTL.toMillis();
+                StoredSession confirmed = new StoredSession(
+                        session.sessionId(), session.userId(), session.wxUuid(),
+                        "CONFIRMED", poll.nickname(), roles, encryptedCombUser, expiresAt);
+                saveSession(sessionId, confirmed, CONFIRMED_TTL);
+                return toView(sessionId, confirmed);
+            }
             return toView(sessionId, session);
         }
-        if ("EXPIRED".equals(session.status())) {
-            return new WechatQrSessionView(sessionId, "EXPIRED", null, 0, null, List.of());
-        }
-
-        WechatGameGateway.QrPollResult poll = gateway.pollQrStatus(session.wxUuid());
-        if (poll.status() == WechatGameGateway.PollStatus.EXPIRED) {
-            deleteSession(sessionId);
-            return new WechatQrSessionView(sessionId, "EXPIRED", null, 0, null, List.of());
-        }
-        if (poll.status() == WechatGameGateway.PollStatus.SCANNED) {
-            long remainMs = Math.max(1_000L, session.expiresAtEpochMs() - System.currentTimeMillis());
-            StoredSession updated = new StoredSession(
-                    session.sessionId(), session.userId(), session.wxUuid(),
-                    "SCANNED", null, List.of(), null, session.expiresAtEpochMs());
-            saveSession(sessionId, updated, Duration.ofMillis(remainMs));
-            return toView(sessionId, updated);
-        }
-        if (poll.status() == WechatGameGateway.PollStatus.CONFIRMED) {
-            Map<String, Object> combUser = gateway.loginHortor(poll.code());
-            byte[] loginBin = GameEnvelopeCodec.encodeLx(buildLoginPayload(combUser, null));
-            List<WechatQrRoleView> roles = gateway.fetchServerRoles(loginBin).stream()
-                    .map(WechatQrService::toRoleView)
-                    .toList();
-
-            String encryptedCombUser = encryptCombUser(userId, sessionId, combUser);
-            long expiresAt = System.currentTimeMillis() + CONFIRMED_TTL.toMillis();
-            StoredSession confirmed = new StoredSession(
-                    session.sessionId(), session.userId(), session.wxUuid(),
-                    "CONFIRMED", poll.nickname(), roles, encryptedCombUser, expiresAt);
-            saveSession(sessionId, confirmed, CONFIRMED_TTL);
-            return toView(sessionId, confirmed);
-        }
-        return toView(sessionId, session);
     }
 
     /**
@@ -210,17 +235,26 @@ public class WechatQrService {
     }
 
     private StoredSession requireOwnedSession(UUID userId, UUID sessionId) {
+        StoredSession stored = readOwnedSessionOrNull(userId, sessionId);
+        ThrowUtils.throwIf(stored == null, ErrorCode.WECHAT_QR_SESSION_NOT_FOUND);
+        return stored;
+    }
+
+    private StoredSession readOwnedSessionOrNull(UUID userId, UUID sessionId) {
         String raw = redis.opsForValue().get(redisKey(sessionId));
-        ThrowUtils.throwIf(raw == null || raw.isBlank(), ErrorCode.WECHAT_QR_SESSION_NOT_FOUND);
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
         StoredSession stored;
         try {
             stored = objectMapper.readValue(raw, StoredSession.class);
         } catch (RuntimeException e) {
             deleteSession(sessionId);
-            throw new BusinessException(ErrorCode.WECHAT_QR_SESSION_NOT_FOUND);
+            return null;
         }
-        ThrowUtils.throwIf(stored == null || !userId.toString().equals(stored.userId()),
-                ErrorCode.WECHAT_QR_SESSION_NOT_FOUND);
+        if (stored == null || !userId.toString().equals(stored.userId())) {
+            return null;
+        }
         return stored;
     }
 
@@ -235,6 +269,7 @@ public class WechatQrService {
 
     private void deleteSession(UUID sessionId) {
         redis.delete(redisKey(sessionId));
+        sessionPollLocks.remove(sessionId);
     }
 
     private String encryptCombUser(UUID userId, UUID sessionId, Map<String, Object> combUser) {
