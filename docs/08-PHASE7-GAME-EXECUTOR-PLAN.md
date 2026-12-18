@@ -326,7 +326,7 @@ boolean arenaOpen = hour >= 6 && hour < 22;
 竞技场流程：
 
 1. 新读 `role_getroleinfo`，以 `dailyTask.complete[13]` 是否仍为未完成决定是否需要战斗（已领/已完成则跳过）；同时读取 `items["1007"].quantity` 门票数量。
-2. 实际战斗上限 = `min(3, dailyTask 剩余可补次数, 门票数)`；若为 0，记录原因并跳过。
+2. 实际战斗上限 = `min(arenaMaxBattles, dailyTask 剩余可补次数, 门票数)`（`arenaMaxBattles` 按 `0..3` 截断，默认 `3`）；若为 0，记录原因并跳过。
 3. `presetteam_getinfo` → 切到 `arenaFormation`（若需要）→ `finally` 记录恢复意图。
 4. 发送一次 `arena_startarea {}`。
 5. 循环（每次循环前 `checkActive` 并等待命令间隔）：
@@ -387,7 +387,7 @@ BOSS 流程：
 | `black_market_sync` | `purchaseItemList`（默认 4 项） | `store_getpurchase` → 如不同 `store_setpurchase` → 等待 → `store_getpurchase` 回读校验 | 否 | 写入后校验不等即失败；不自动重发 `store_setpurchase` |
 | `redeem_codes` | `codes=[]`, `platformType="h5"` | `role_getroleinfo` → 逐码 `system_claimcdkreward {key,platformType}` → `role_getroleinfo` | 否 | 已兑换/幂等码跳过；单个码明确拒绝继续下一个；`UNKNOWN`/致命码停止 |
 | `boss_tower` | `towerRange="auto"`, `bossCount=2`, `boxCount=9` | `bosstower_getinfo` → `bosstower_startboss`* → 1～3 层再 `bosstower_startbox`* | 否 | 当前 `towerId` 不在范围则跳过；写后未知停止 |
-| `camp_challenge` | `formationId=1`, `maxChallenges=3`, `claimTasks=true` | `presetteam_getinfo` + `role_getroleinfo` → `club_getinfo` → `club_gettargetteam` → `club_attack`* → `role_getroleinfo` → `club_taskclaim`* | 否（阵容随 `club_attack` 携带） | `attackCnt>=10` 或无可挑战目标跳过；任务不可领跳过 |
+| `camp_challenge` | `formationId=1`, `maxChallenges=3`, `claimTasks=true` | `presetteam_getinfo` + `role_getroleinfo` → `club_getinfo` → `club_gettargetteam` → `club_attack`* → `club_getinfo` → `club_taskclaim`* | 否（阵容随 `club_attack` 携带） | `attackCnt>=10` 或无可挑战目标跳过；`club_getinfo.siege` 领奖字段缺失时按幂等错误码降级或停止 |
 | `legacy_claim` | 无必填参数 | `role_getroleinfo` → `legacy_claimhangup` | 否 | `3500020` 无可领跳过；不重发 `UNKNOWN` |
 
 ### 4.2 `climb_tower`
@@ -556,7 +556,8 @@ BOSS 流程：
 3. 从 `club.oppoMap` 中收集 `defenders` 里 `!defeated` 的目标，顺序按 `oppoKey` 数值排序（不要用 Math.random 造成不可复现）；最多执行 `min(maxChallenges, 10 - attackCnt)` 次。
 4. 对每个目标先发 `club_gettargetteam {"targetId": defender.roleId}`，再发 `club_attack {"nodeId": Number(nodeId), "targetId": defender.roleId, "challengeCnt": defender.challengeCnt || 0, "failCnt": defender.failCnt || 0, "useItem": false, "teamSetParams": {"lordWeaponId": lordWeaponId, "petUId": "", "battleTeam": battleTeam}}`。
 5. 胜利判断沿用旧版：`battleData.result.accept.ext.curHP == 0` 记为胜利；失败也消耗一次挑战，继续遵守上限和取消检查。
-6. `claimTasks` 为真时，挑战后新读 `role_getroleinfo`，读取 `siege.taskProgress` 与 `siege.taskClaimedMap`：`confId` `1..3` 在对应进度满足（值为 1 可领）时领，`confId=4` 在进度 ≥ 3 时领；已领/不满足不发 `club_taskclaim`。发送 `club_taskclaim {"confId": confId}` 后记录汇总。
+6. `claimTasks` 为真时，挑战后刷新 `club_getinfo`，从响应的 `siege` 读取领奖状态。注意：旧仓库 `tasksCampChallenge.js` 第 425 行 JSDoc 写的是 `role_getroleinfo`，但第 451–468 行实际实现以及 `CampChallenge.vue` 的 `rawSiegeData = clubInfoRes?.siege` 均使用 `club_getinfo`；`siege.taskProgress` / `siege.taskClaimedMap` 是否真实存在于当前服 `club_getinfo` 响应必须在真机首测确认，不能假设它们挂在 `role_getroleinfo` 上。若字段存在，按 `confId=1..3` 进度值为 1 可领、`confId=4` 进度 ≥ 3 可领且不在 `taskClaimedMap` 时发送 `club_taskclaim {"confId": confId}`；若字段缺失，记录 WARN 并按 `club_taskclaim` 的幂等错误码跳过或停止领奖子流程，不把失败尝试当成成功。
+
 ### 4.10 `legacy_claim`
 
 参数无必填项。先读 `role_getroleinfo`（用于服务端快照与量级摘要），发送一次 `legacy_claimhangup {}`；若响应含 `reward[0].value` 与 `role.items[37007].quantity`，只在日志中输出数值摘要，不输出完整响应。`3500020`（没有可领取的奖励）按 idempotent skip 处理；`UNKNOWN` 停止，不重发。
@@ -756,7 +757,7 @@ BOSS 流程：
 | `batch_fish` / `batch_recruit` | 10 连 + 余数拆分、库存/次数上限停止、每 5 轮刷新鱼竿库存、取消不产生下一批 |
 | `black_market_sync` | 相同配置不下发；不同配置下发后二次 `store_getpurchase` 完全相等；回读不等时 FAILED；UNKNOWN 不重发 |
 | `redeem_codes` | `statistics["cdk:<code>_0"]` 已兑换跳过；重复码去重；单码失败继续；写后 UNKNOWN 停止；日志不输出完整码 |
-| `boss_tower` / `camp_challenge` / `legacy_claim` | 宝库层数范围分支；营地今日次数上限、目标与 `teamSetParams`、任务进度过滤；功法残卷领取与 `3500020` 跳过 |
+| `boss_tower` / `camp_challenge` / `legacy_claim` | 宝库层数范围分支；营地今日次数上限、目标与 `teamSetParams`、`club_getinfo.siege` 进度过滤及字段缺失降级；功法残卷领取与 `3500020` 跳过 |
 | 错误分类 | 幂等跳过不是 FAILED；`200760` 为 FAILED；写后超时为 UNKNOWN 且命令只发送一次；日志/SSE/审计零凭据、零 `?p=` |
 | 多账号与连接复用 | 同 Run 多命令复用同一连接、跨账号按 `targetTokenIds` 顺序执行；并发 Run 受 Worker 进程内信号量限制；跨 Worker 同账号串行需额外分布式锁 |
 

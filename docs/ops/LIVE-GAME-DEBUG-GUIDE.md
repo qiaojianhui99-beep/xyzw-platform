@@ -100,16 +100,19 @@ Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue
 启动成功时，终端应出现 `Task worker started id=...`，Spring Boot 健康探针可访问：
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing http://localhost:8080/api/v1/meta/health
-Invoke-WebRequest -UseBasicParsing http://localhost:8080/actuator/health
+Invoke-RestMethod http://localhost:8080/api/v1/meta/health | ConvertTo-Json -Compress
+Invoke-RestMethod http://localhost:8080/actuator/health | ConvertTo-Json -Compress
 ```
 
-预期前者返回统一 `ApiResponse` 且 `data` 为 `UP`，后者返回 `{"status":"UP"}`。若只有前者正常而 Worker 日志缺失，检查 `XYZW_WORKER_ENABLED` 与进程是否读取到了 `application.yml`。
+预期前者返回统一 `ApiResponse` 且 `data` 为 `UP`（例如 `{"code":"OK","message":"成功","data":"UP","requestId":"..."}`），后者返回 `{"groups":["liveness","readiness"],"status":"UP"}`。PowerShell 7 的 `Invoke-WebRequest -UseBasicParsing` 对 Spring Boot actuator v3 JSON 的 `Content` 可能显示为十进制字节数组，使用 `Invoke-RestMethod` 或 `curl.exe -sS` 可避免误判。若只有前者正常而 Worker 日志缺失，检查 `XYZW_WORKER_ENABLED` 与进程是否读取到了 `application.yml`。
 
 ### 2.3 终端 B：启动前端 Vite
 
+首次检出仓库、新建 worktree 或清理依赖后先安装依赖；已有 `node_modules` 时可跳过安装：
+
 ```powershell
 cd frontend
+pnpm install
 pnpm dev
 ```
 
@@ -233,7 +236,7 @@ Run finished: SUCCEEDED
 核对点：
 
 1. 先领取 `system_claimhangupreward`，再读取 `role_getroleinfo` 获取 `hangUp`；
-2. 槽位计算使用服务端响应时间 `serverTime()`，不是本机票钟；
+2. 槽位计算使用服务端响应时间 `serverTime()`，不是本机时钟；
 3. 仅在 `remaining > 0` 时发送 `system_mysharecallback {isSkipShareCard:true,type:2}`；
 4. 补加钟后再次读取 `role_getroleinfo`，能看到 `补加钟后服务器确认槽位 ...`；
 5. 没有完整凭据或 `?p=` 进入日志。
