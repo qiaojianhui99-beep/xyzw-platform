@@ -5,18 +5,39 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 将任务模板 config JSON 解析为步骤计划。
  * 约定：
- * - config.steps 为非空数组时逐一映射；每项可含 name / type / sleepMs / fail / unknown / cmd / params；
- * - 缺失 steps 或为空时生成单个 mock 步骤（步骤名取模板 kind）。
+ * - config.steps 为非空数组时逐一映射；支持 mock / sleep / protocol / game / game_action；
+ * - 缺失 steps 时：
+ *   - 若 kind 命中内置真实游戏预设（daily_routine / hang_up_claim / game_sign_in / role_sync /
+ *     open_box / black_market / claim_mail / club_sign_in / bottle_claim / collection_free），
+ *     自动规划为对应的 game_action 步骤并透传 config 作为参数；
+ *   - 否则保持向后兼容，生成单个 mock 步骤（不触发真实游戏外连）。
  */
 public final class StepPlanner {
 
     public static final int MAX_STEPS = 50;
+    public static final int MAX_REPEAT = 20;
+
+    public static final Set<String> PRESET_GAME_ACTIONS = Set.of(
+            "daily_routine",
+            "hang_up_claim",
+            "game_sign_in",
+            "role_sync",
+            "open_box",
+            "black_market",
+            "claim_mail",
+            "club_sign_in",
+            "bottle_claim",
+            "collection_free"
+    );
 
     private StepPlanner() {
     }
@@ -40,7 +61,9 @@ public final class StepPlanner {
             int index = 1;
             for (JsonNode stepNode : stepsNode) {
                 String name = text(stepNode, "name", "step-" + index);
-                String type = text(stepNode, "type", text(stepNode, "action", "mock"));
+                String explicitType = text(stepNode, "type", null);
+                String action = text(stepNode, "action", null);
+                String type = explicitType != null ? explicitType : (action != null ? "game_action" : "mock");
                 long sleepMs = longValue(stepNode, "sleepMs", longValue(stepNode, "durationMs", 0L));
                 if (sleepMs < 0) {
                     throw new IllegalArgumentException("步骤 sleepMs 不能为负数");
@@ -48,24 +71,62 @@ public final class StepPlanner {
                 boolean fail = bool(stepNode, "fail", false);
                 boolean unknown = bool(stepNode, "unknown", false);
                 String cmd = text(stepNode, "cmd", null);
-                Map<String, Object> params = new LinkedHashMap<>();
-                JsonNode paramsNode = stepNode.get("params");
-                if (paramsNode != null && paramsNode.isObject()) {
-                    Object converted = toJava(paramsNode);
-                    if (converted instanceof Map<?, ?> map) {
-                        for (Map.Entry<?, ?> entry : map.entrySet()) {
-                            params.put(String.valueOf(entry.getKey()), entry.getValue());
-                        }
-                    }
+                int repeat = (int) longValue(stepNode, "repeat", 1L);
+                if (repeat < 1 || repeat > MAX_REPEAT) {
+                    throw new IllegalArgumentException("步骤 repeat 须在 1~" + MAX_REPEAT + " 之间");
                 }
-                steps.add(new StepDefinition(name, type, sleepMs, fail, unknown, cmd, params));
+                long timeoutMs = longValue(stepNode, "timeoutMs", 0L);
+                if (timeoutMs < 0) {
+                    throw new IllegalArgumentException("步骤 timeoutMs 不能为负数");
+                }
+                Set<Integer> allowCodes = intSet(stepNode, "allowCodes");
+                Map<String, Object> params = toMap(stepNode.get("params"));
+                steps.add(new StepDefinition(name, type, sleepMs, fail, unknown, cmd, params,
+                        action, allowCodes, repeat, timeoutMs));
                 index++;
             }
         } else {
-            String name = kind == null || kind.isBlank() ? "run" : kind;
-            steps.add(new StepDefinition(name, "mock", 0, false, false, null, Map.of()));
+            String normalizedKind = kind == null ? "" : kind.trim().toLowerCase(Locale.ROOT);
+            if (PRESET_GAME_ACTIONS.contains(normalizedKind)) {
+                Map<String, Object> params = root != null && root.isObject() ? toMap(root) : Map.of();
+                steps.add(new StepDefinition(normalizedKind, "game_action", 0, false, false,
+                        null, params, normalizedKind, Set.of(), 1, 0L));
+            } else {
+                String name = kind == null || kind.isBlank() ? "run" : kind;
+                steps.add(new StepDefinition(name, "mock", 0, false, false, null, Map.of()));
+            }
         }
         return steps;
+    }
+
+    private static Map<String, Object> toMap(JsonNode node) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        if (node != null && node.isObject()) {
+            Object converted = toJava(node);
+            if (converted instanceof Map<?, ?> raw) {
+                for (Map.Entry<?, ?> entry : raw.entrySet()) {
+                    map.put(String.valueOf(entry.getKey()), entry.getValue());
+                }
+            }
+        }
+        return map;
+    }
+
+    private static Set<Integer> intSet(JsonNode node, String field) {
+        if (node == null || !node.isObject()) {
+            return Set.of();
+        }
+        JsonNode arr = node.get(field);
+        if (arr == null || !arr.isArray() || arr.isEmpty()) {
+            return Set.of();
+        }
+        Set<Integer> result = new LinkedHashSet<>();
+        for (JsonNode child : arr) {
+            if (child != null && child.isIntegralNumber()) {
+                result.add(child.asInt());
+            }
+        }
+        return result;
     }
 
     private static String text(JsonNode node, String field, String fallback) {

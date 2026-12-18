@@ -12,13 +12,20 @@ import java.util.Locale;
 /**
  * 内置步骤执行器：
  * - mock / sleep：可选等待后成功（可配置 fail / unknown 标记用于演练）；
- * - protocol：使用 game-protocol 命令注册表构造并 x 通道编码报文，验证协议链路，
- *   只记录命令名与字节数，不输出参数或凭据，也不建立真实游戏连接（真实会话连接另行评估）。
+ * - protocol：使用 game-protocol 命令注册表构造并 x 通道编码报文，验证协议链路（不外连）；
+ * - game / game_cmd：经实时游戏 WSS 会话向目标账号发送单条已注册命令；
+ * - game_action：经实时游戏 WSS 会话执行高频预设游戏业务动作（日常、挂机加钟、签到、开箱等）。
  */
 @Component
 public class BuiltInStepExecutor implements StepExecutor {
 
     private static final long MAX_SLEEP_MS = 300_000L;
+
+    private final GameActionExecutor gameActionExecutor;
+
+    public BuiltInStepExecutor(GameActionExecutor gameActionExecutor) {
+        this.gameActionExecutor = gameActionExecutor;
+    }
 
     @Override
     public String execute(StepContext context, StepDefinition step) {
@@ -49,6 +56,8 @@ public class BuiltInStepExecutor implements StepExecutor {
                     throw new StepExecutionException("协议命令构造失败: " + e.getMessage());
                 }
             }
+            case "game", "game_cmd" -> gameActionExecutor.executeCommandStep(context, step);
+            case "game_action" -> gameActionExecutor.executeActionStep(context, step);
             default -> throw new StepExecutionException("不支持的步骤类型: " + type);
         };
     }

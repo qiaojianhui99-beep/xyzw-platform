@@ -41,6 +41,15 @@ xyzw:
     scheduler-interval: 30s
     lease-duration: 30s
     max-catch-up-per-task: 100
+  game:
+    # 游戏 WebSocket 实时会话配置（Worker 执行 game / game_action 步骤时使用）
+    ws-base-url: ${XYZW_GAME_WS_BASE_URL:wss://xxz-xyzw.hortorgames.com/agent}
+    connect-timeout: 10s
+    command-timeout: 8s
+    heartbeat-initial-delay: 3s
+    heartbeat-interval: 5s
+    command-delay: 500ms
+    max-concurrent-sessions: ${XYZW_GAME_MAX_SESSIONS:2}
 
 mybatis-flex:
   type-handlers-package: com.xyzw.helper.persistence

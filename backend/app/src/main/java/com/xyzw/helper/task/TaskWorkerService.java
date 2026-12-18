@@ -1,5 +1,6 @@
 package com.xyzw.helper.task;
 
+import com.xyzw.helper.integration.game.GameSessionManager;
 import com.xyzw.helper.mapper.ScheduledTaskMapper;
 import com.xyzw.helper.mapper.ScheduledTaskRunMapper;
 import com.xyzw.helper.mapper.ScheduledTaskTargetMapper;
@@ -48,12 +49,13 @@ public class TaskWorkerService {
     private final StepExecutor stepExecutor;
     private final ObjectMapper objectMapper;
     private final TaskWorkerProperties properties;
+    private final GameSessionManager gameSessionManager;
 
     public TaskWorkerService(ScheduledTaskRunMapper runMapper, ScheduledTaskMapper taskMapper,
                              TaskTemplateMapper templateMapper, ScheduledTaskTargetMapper targetMapper,
                              TaskRunStepMapper stepMapper, TaskLogWriter logWriter,
                              StepExecutor stepExecutor, ObjectMapper objectMapper,
-                             TaskWorkerProperties properties) {
+                             TaskWorkerProperties properties, GameSessionManager gameSessionManager) {
         this.runMapper = runMapper;
         this.taskMapper = taskMapper;
         this.templateMapper = templateMapper;
@@ -63,6 +65,7 @@ public class TaskWorkerService {
         this.stepExecutor = stepExecutor;
         this.objectMapper = objectMapper;
         this.properties = properties;
+        this.gameSessionManager = gameSessionManager;
     }
 
     /** 事务内领取下一条到期的 PENDING Run：SELECT ... FOR UPDATE SKIP LOCKED + PENDING → RUNNING。 */
@@ -116,64 +119,68 @@ public class TaskWorkerService {
                 finishOwned(runId, workerId, "FAILED");
                 return;
             }
-            int targetCount = targetMapper.findTokenIdsByTask(task.getId(), task.getUserId()).size();
+            List<UUID> targetTokenIds = targetMapper.findTokenIdsByTask(task.getId(), task.getUserId());
             logWriter.append(runId, "INFO", "Run started by worker " + workerId
-                    + " (steps=" + plan.size() + ", targets=" + targetCount + ")");
+                    + " (steps=" + plan.size() + ", targets=" + targetTokenIds.size() + ")");
 
             Map<Integer, TaskRunStepEntity> stepByNo = ensureSteps(runId, plan);
-            for (int i = 0; i < plan.size(); i++) {
-                int stepNo = i + 1;
-                StepDefinition definition = plan.get(i);
-                TaskRunStepEntity step = stepByNo.get(stepNo);
+            try (GameSessionManager.RunSessionScope sessionScope = gameSessionManager.openScope(task.getUserId())) {
+                for (int i = 0; i < plan.size(); i++) {
+                    int stepNo = i + 1;
+                    StepDefinition definition = plan.get(i);
+                    TaskRunStepEntity step = stepByNo.get(stepNo);
 
-                if (!isLeaseHeld(runId, workerId, leaseActive)) {
-                    handleInactiveRun(runId, workerId);
-                    return;
-                }
-                if (step != null && "SUCCEEDED".equals(step.getStatus())) {
-                    continue; // 检查点幂等：已成功步骤不重复执行
-                }
-                if (step != null && "UNKNOWN".equals(step.getStatus())) {
-                    logWriter.append(runId, "WARN", "Step " + stepNo + " (" + definition.name()
-                            + ") already UNKNOWN; refusing to replay");
-                    finishOwned(runId, workerId, "FAILED");
-                    return;
-                }
-                if (step != null) {
-                    stepMapper.markRunning(step.getId());
-                }
-
-                StepContext context = new StepContext(runId, task.getId(), task.getUserId(), stepNo,
-                        definition.name(), () -> leaseActive.get());
-                try {
-                    String summary = stepExecutor.execute(context, definition);
-                    writeStepResult(step, "SUCCEEDED", stepNo, definition.name());
-                    logWriter.append(runId, "INFO", "Step " + stepNo + " (" + definition.name() + ") succeeded: "
-                            + summary);
-                } catch (RunCanceledException e) {
-                    if (step != null) {
-                        writeStepResult(step, "CANCELED", stepNo, definition.name());
+                    if (!isLeaseHeld(runId, workerId, leaseActive)) {
+                        handleInactiveRun(runId, workerId);
+                        return;
                     }
-                    handleInactiveRun(runId, workerId);
-                    return;
-                } catch (StepUnknownResultException e) {
-                    writeStepResult(step, "UNKNOWN", stepNo, definition.name());
-                    logWriter.append(runId, "WARN", "Step " + stepNo + " (" + definition.name()
-                            + ") result UNKNOWN; not retrying: " + e.getMessage());
-                    finishOwned(runId, workerId, "FAILED");
-                    return;
-                } catch (StepExecutionException e) {
-                    writeStepResult(step, "FAILED", stepNo, definition.name());
-                    logWriter.append(runId, "ERROR", "Step " + stepNo + " (" + definition.name()
-                            + ") failed: " + e.getMessage());
-                    finishOwned(runId, workerId, "FAILED");
-                    return;
-                } catch (RuntimeException e) {
-                    writeStepResult(step, "FAILED", stepNo, definition.name());
-                    logWriter.append(runId, "ERROR", "Step " + stepNo + " (" + definition.name()
-                            + ") failed: internal error");
-                    finishOwned(runId, workerId, "FAILED");
-                    return;
+                    if (step != null && "SUCCEEDED".equals(step.getStatus())) {
+                        continue; // 检查点幂等：已成功步骤不重复执行
+                    }
+                    if (step != null && "UNKNOWN".equals(step.getStatus())) {
+                        logWriter.append(runId, "WARN", "Step " + stepNo + " (" + definition.name()
+                                + ") already UNKNOWN; refusing to replay");
+                        finishOwned(runId, workerId, "FAILED");
+                        return;
+                    }
+                    if (step != null) {
+                        stepMapper.markRunning(step.getId());
+                    }
+
+                    StepContext context = new StepContext(
+                            runId, task.getId(), task.getUserId(), stepNo, definition.name(),
+                            leaseActive::get, targetTokenIds, sessionScope,
+                            (level, msg) -> logWriter.append(runId, level, msg));
+                    try {
+                        String summary = stepExecutor.execute(context, definition);
+                        writeStepResult(step, "SUCCEEDED", stepNo, definition.name());
+                        logWriter.append(runId, "INFO", "Step " + stepNo + " (" + definition.name() + ") succeeded: "
+                                + summary);
+                    } catch (RunCanceledException e) {
+                        if (step != null) {
+                            writeStepResult(step, "CANCELED", stepNo, definition.name());
+                        }
+                        handleInactiveRun(runId, workerId);
+                        return;
+                    } catch (StepUnknownResultException e) {
+                        writeStepResult(step, "UNKNOWN", stepNo, definition.name());
+                        logWriter.append(runId, "WARN", "Step " + stepNo + " (" + definition.name()
+                                + ") result UNKNOWN; not retrying: " + e.getMessage());
+                        finishOwned(runId, workerId, "FAILED");
+                        return;
+                    } catch (StepExecutionException e) {
+                        writeStepResult(step, "FAILED", stepNo, definition.name());
+                        logWriter.append(runId, "ERROR", "Step " + stepNo + " (" + definition.name()
+                                + ") failed: " + e.getMessage());
+                        finishOwned(runId, workerId, "FAILED");
+                        return;
+                    } catch (RuntimeException e) {
+                        writeStepResult(step, "FAILED", stepNo, definition.name());
+                        logWriter.append(runId, "ERROR", "Step " + stepNo + " (" + definition.name()
+                                + ") failed: internal error");
+                        finishOwned(runId, workerId, "FAILED");
+                        return;
+                    }
                 }
             }
 

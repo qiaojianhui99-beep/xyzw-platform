@@ -28,7 +28,12 @@ import { queryKeys } from '../../api/queryKeys'
 import { tasksApi, type TaskTemplate } from '../../api/tasks'
 import { formatDateTime } from '../../utils/format'
 import { apiErrorCode, apiErrorMessage } from '../../utils/request'
-import { formatConfigSummary, parseTemplateConfig } from '../../utils/taskHelpers'
+import {
+  formatConfigSummary,
+  GAME_TASK_PRESETS,
+  parseTemplateConfig,
+  type GameTaskPreset,
+} from '../../utils/taskHelpers'
 
 const { Text } = Typography
 
@@ -104,6 +109,16 @@ export function TemplatesPage() {
       kind: template?.kind ?? '',
     })
     setEditorOpen(true)
+  }
+
+  const applyPreset = (preset: GameTaskPreset) => {
+    const currentName = form.getFieldValue('name')
+    form.setFieldsValue({
+      name: currentName && String(currentName).trim() ? currentName : preset.defaultName,
+      kind: preset.kind,
+    })
+    setConfigText(JSON.stringify(preset.config, null, 2))
+    setConfigError(null)
   }
 
   const closeEditor = () => {
@@ -298,6 +313,24 @@ export function TemplatesPage() {
         forceRender
       >
         <Form<TemplateFormValues> form={form} layout="vertical" requiredMark="optional">
+          <Form.Item
+            label="真实游戏业务预设（一键填充）"
+            extra="点击预设快速填入 Worker 支持的游戏会话任务类型与推荐参数，保存后可直接在定时计划中触发执行"
+          >
+            <Space size={[6, 6]} wrap>
+              {GAME_TASK_PRESETS.map((preset) => (
+                <Tooltip key={preset.key} title={preset.description}>
+                  <Button
+                    size="small"
+                    type="dashed"
+                    onClick={() => applyPreset(preset)}
+                  >
+                    {preset.label}
+                  </Button>
+                </Tooltip>
+              ))}
+            </Space>
+          </Form.Item>
           <Form.Item
             name="name"
             label="模板名称"

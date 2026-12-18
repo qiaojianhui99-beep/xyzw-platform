@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   formatConfigSummary,
+  GAME_TASK_PRESETS,
   isUuid,
   mergeGroupTargets,
   parseTemplateConfig,
@@ -49,5 +50,18 @@ describe('taskHelpers', () => {
     expect(isUuid('not-a-uuid')).toBe(false)
     expect(formatConfigSummary({ a: 1 })).toBe('{"a":1}')
     expect(formatConfigSummary(null)).toBe('{}')
+  })
+
+  it('provides valid game task presets within kind and config limits', () => {
+    expect(GAME_TASK_PRESETS.length).toBeGreaterThanOrEqual(5)
+    const keys = new Set<string>()
+    for (const preset of GAME_TASK_PRESETS) {
+      expect(keys.has(preset.key)).toBe(false)
+      keys.add(preset.key)
+      expect(preset.kind.length).toBeGreaterThan(0)
+      expect(preset.kind.length).toBeLessThanOrEqual(32)
+      const parsed = parseTemplateConfig(JSON.stringify(preset.config))
+      expect(parsed.ok).toBe(true)
+    }
   })
 })
