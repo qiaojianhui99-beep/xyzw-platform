@@ -206,7 +206,7 @@ public final class DailyRoutineState {
         throw new InvalidServerStateException(message);
     }
 
-    public static final class InvalidServerStateException extends RuntimeException {
+    public static final class InvalidServerStateException extends StepExecutionException {
         public InvalidServerStateException(String message) {
             super(message);
         }

@@ -99,12 +99,12 @@ Phase 7 分为两批：
 | `bottle_claim` | `bottlehelper_stop` → `bottlehelper_start` → `bottlehelper_claim` |
 | `collection_free` | `collection_claimfreereward`（`12000116` / `3500020` 跳过） |
 
-> `daily_routine` 已在 P7-2A 升级为第 3 节定义的「服务端快照驱动补差」，并保留上述布尔开关的向后兼容；下表的「第一批有限闭环」用于说明 10b8d99 历史基线。
+> `daily_routine` 已在 P7-2A 升级为第 3 节定义的「服务端快照驱动补差」，并保留上述布尔开关的向后兼容；上表的「第一批有限闭环」用于说明 10b8d99 历史基线。
 
 ### 2.4 第一批验证与已知漂移
 
 - 基线记录：后端 `173/173`（`game-protocol` + `app`）、前端单测 `40/40`、E2E `15/15`、迁移工具 `3/3`。这些数字来自 `10b8d99` 的执行记录，本文件不把第二批计划扩写成已通过。
-- 第一批基线时 `GameSessionAndWorkerIntegrationTest` 有 3 个用例；P7-2A 已扩展为 15 个，新增核心日常闭环、阵容恢复（成功/失败/取消/UNKNOWN/恢复失败）、官方配置与领奖、竞技场/BOSS 与日志/审计零泄露覆盖。
+- 第一批基线时 `GameSessionAndWorkerIntegrationTest` 有 3 个用例；P7-2A 已扩展为 19 个，新增核心日常闭环、阵容恢复（成功/失败/取消/UNKNOWN/恢复失败）、官方配置与领奖、竞技场/BOSS 与日志/审计零泄露覆盖。
 - 当前 `GameCredentialParserAndHangUpTest` 3 个用例覆盖：JSON/Base64/纯 Token 解析与脱敏、SSRF 白名单、基于服务端时间的挂机槽位计算。
 - 第二批要修复的已登记漂移：
   1. `frontend/src/pages/tasks/RunDetailPage.tsx` 仍硬编码「每 2 秒轮询」，而 `useRunLogs.ts` 已经是 SSE 优先、失败降级轮询；

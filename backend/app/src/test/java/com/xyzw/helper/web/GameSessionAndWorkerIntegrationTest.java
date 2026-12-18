@@ -699,6 +699,127 @@ class GameSessionAndWorkerIntegrationTest {
         assertTrue(logs.contains("formationRestore=unknown"), logs);
         assertFalse(logs.contains("wx-restore-unknown-secret"));
     }
+    @Test
+    void invalidDailyTaskProgressMarksStepFailedWithServerStateMessageAndNoWrites() throws Exception {
+        UserEntity alice = createUser("alice_invalid_progress");
+        String secret = "wx-invalid-progress-secret-121212";
+        UUID tokenId = insertEncryptedToken(alice, "非法进度号", "{\"token\":\"" + secret + "\"}");
+        wsServer.dailyComplete = new LinkedHashMap<>(Map.of("6", -2));
+        UUID runId = createRoutineRun(alice, tokenId, dailyRoutineConfig(false, "1", "3", "0", "1"));
+
+        assertTrue(workerService.runOnce("worker-game-invalid-progress"));
+        assertEquals("FAILED", runMapper.findById(runId).getStatus());
+        assertEquals("FAILED", stepMapper.findByRunId(runId).get(0).getStatus());
+        assertEquals(List.of("system_getdatabundlever", "role_getroleinfo"), gameCommands(),
+                "服务端进度无效时只允许读取查询，不得发送任何写命令");
+        String logs = allLogs(runId);
+        assertTrue(logs.contains("[非法进度号] 服务器状态异常: 服务器任务进度无效，停止执行"), logs);
+        assertFalse(logs.contains("internal error"), logs);
+        assertFalse(logs.contains(secret));
+    }
+
+    @Test
+    void invalidRewardClaimStateMarksStepFailedWithServerStateMessageAndNoClaimWrites() throws Exception {
+        UserEntity alice = createUser("alice_invalid_reward");
+        String secret = "wx-invalid-reward-secret-343434";
+        UUID tokenId = insertEncryptedToken(alice, "非法奖励号", "{\"token\":\"" + secret + "\"}");
+        wsServer.dailyPoint = 20L;
+        wsServer.dailyReward = new LinkedHashMap<>(Map.of("1", "yes"));
+        UUID runId = createRoutineRun(alice, tokenId, dailyRoutineConfig(false, "1", "3", "0", "1")
+                .replace("\"claimDailyPointRewards\": false", "\"claimDailyPointRewards\": true"));
+
+        assertTrue(workerService.runOnce("worker-game-invalid-reward"));
+        assertEquals("FAILED", runMapper.findById(runId).getStatus());
+        assertEquals("FAILED", stepMapper.findByRunId(runId).get(0).getStatus());
+        assertEquals(List.of("system_getdatabundlever", "role_getroleinfo", "role_getroleinfo"), gameCommands(),
+                "奖励状态非法时不得发送任何领奖命令");
+        String logs = allLogs(runId);
+        assertTrue(logs.contains("[非法奖励号] 服务器状态异常: 服务器积分奖励领取状态不是布尔值"), logs);
+        assertFalse(logs.contains("internal error"), logs);
+        assertFalse(logs.contains(secret));
+    }
+
+    @Test
+    void invalidDailyRoutineOptionValuesFailBeforeAnyGameCommandOrFormationSwitch() throws Exception {
+        String[][] cases = {
+                {"0", "1", "true", "0", "3", "参数 arenaFormation 必须在 1..6 之间"},
+                {"7", "1", "true", "0", "3", "参数 arenaFormation 必须在 1..6 之间"},
+                {"2.5", "1", "true", "0", "3", "参数 arenaFormation 必须为有限整数"},
+                {"1", "9", "false", "2", "3", "参数 bossFormation 必须在 1..6 之间"},
+                {"2", "1", "true", "0", "1.5", "参数 arenaMaxBattles 必须为有限整数"}
+        };
+        for (int i = 0; i < cases.length; i++) {
+            wsServer.reset();
+            CONFIG_FETCH_VERSIONS.clear();
+            UserEntity owner = createUser("alice_invalid_option_" + i);
+            UUID tokenId = insertEncryptedToken(owner, "非法参数号" + i,
+                    "{\"token\":\"wx-invalid-option-secret-" + i + "\"}");
+            String[] c = cases[i];
+            String config = dailyRoutineConfig(
+                    Boolean.parseBoolean(c[2]), c[0], c[4], c[3], c[1]);
+            UUID runId = createRoutineRun(owner, tokenId, config);
+
+            assertTrue(workerService.runOnce("worker-invalid-option-" + i));
+            assertEquals("FAILED", runMapper.findById(runId).getStatus(), "case=" + i);
+            assertEquals("FAILED", stepMapper.findByRunId(runId).get(0).getStatus(), "case=" + i);
+            assertTrue(gameCommands().isEmpty(), "参数非法时不得发送游戏命令: " + gameCommands());
+            String logs = allLogs(runId);
+            assertTrue(logs.contains(c[5]), logs);
+            assertFalse(logs.contains("internal error"), logs);
+        }
+    }
+
+    @Test
+    void cancellationBeforeFormationSwitchDoesNotSendSpuriousRestore() throws Exception {
+        UserEntity alice = createUser("alice_cancel_before_switch");
+        UUID tokenId = insertEncryptedToken(alice, "切换前取消号", "{\"token\":\"wx-cancel-before-switch-secret\"}");
+        wsServer.dailyComplete = new LinkedHashMap<>(Map.of("13", 0));
+        wsServer.items = new LinkedHashMap<>(Map.of("1007", Map.of("quantity", 3)));
+        UUID runId = createRoutineRun(alice, tokenId, dailyRoutineConfig(true, "2", "3", "0", "1"));
+        wsServer.commandHook = cmd -> {
+            if ("presetteam_getinfo".equals(cmd)) {
+                jdbc.update("UPDATE scheduled_task_runs SET status = 'CANCELED' WHERE id = ?", runId);
+                try {
+                    Thread.sleep(550);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
+
+        assertTrue(workerService.runOnce("worker-game-cancel-before-switch"));
+        assertEquals("CANCELED", runMapper.findById(runId).getStatus());
+        assertEquals("CANCELED", stepMapper.findByRunId(runId).get(0).getStatus());
+        assertEquals(1, wsServer.receivedMessages.stream()
+                .filter(m -> "presetteam_getinfo".equals(m.cmd())).count());
+        assertTrue(saveteamTargets(wsServer).isEmpty(),
+                "取消发生在目标阵容写命令之前时，不得补发恢复命令");
+        assertTrue(wsServer.receivedMessages.stream().noneMatch(m -> "arena_startarea".equals(m.cmd())));
+    }
+
+    private static String dailyRoutineConfig(boolean arenaEnable,
+                                             String arenaFormation,
+                                             String arenaMaxBattles,
+                                             String bossTimes,
+                                             String bossFormation) {
+        return """
+                {
+                  "share": false, "friendGold": false, "buyGold": false, "freeRecruit": false,
+                  "claimHangUp": false, "claimBottle": false, "openBox": false,
+                  "blackMarket": false, "claimCollection": false, "clubSignIn": false, "claimMail": false,
+                  "arenaEnable": %s, "arenaFormation": %s, "arenaMaxBattles": %s,
+                  "bossTimes": %s, "bossFormation": %s, "dailyBossTimes": 0,
+                  "claimDailyTaskPoints": false, "claimDailyPointRewards": false, "claimWeeklyPointRewards": false
+                }
+                """.formatted(arenaEnable, arenaFormation, arenaMaxBattles, bossTimes, bossFormation);
+    }
+
+    private List<String> gameCommands() {
+        return wsServer.receivedMessages.stream()
+                .filter(m -> !"_sys/ack".equals(m.cmd()))
+                .map(GameMessage::cmd)
+                .toList();
+    }
     private UUID createRoutineRun(UserEntity owner, UUID tokenId, String config) throws Exception {
         UUID templateId = createTemplate(owner, "核心日常闭环", "daily_routine", config);
         UUID taskId = createTask(owner, templateId, "0 0 8 * * *", tokenId);

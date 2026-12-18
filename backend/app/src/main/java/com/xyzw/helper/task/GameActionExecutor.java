@@ -225,8 +225,8 @@ public class GameActionExecutor {
                             GameSessionManager.AccountSession account,
                             Map<String, Object> params,
                             Duration timeout) {
-        int itemId = intParam(params, "itemId", 2001, 2001, 2004);
-        int number = intParam(params, "number", 10, 1, MAX_BOX_NUMBER);
+        int itemId = clampedIntParam(params, "itemId", 2001, 2001, 2004);
+        int number = clampedIntParam(params, "number", 10, 1, MAX_BOX_NUMBER);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("itemId", itemId);
         body.put("number", number);
@@ -246,6 +246,17 @@ public class GameActionExecutor {
                                  GameSessionManager.AccountSession account,
                                  Map<String, Object> params,
                                  Duration timeout) {
+        try {
+            runDailyRoutineInternal(context, account, params, timeout);
+        } catch (DailyRoutineState.InvalidServerStateException e) {
+            throw new StepExecutionException("[" + account.accountName() + "] 服务器状态异常: " + e.getMessage());
+        }
+    }
+
+    private void runDailyRoutineInternal(StepContext context,
+                                         GameSessionManager.AccountSession account,
+                                         Map<String, Object> params,
+                                         Duration timeout) {
         DailyRoutineOptions options = DailyRoutineOptions.from(params);
         OfficialGameConfig config = loadOfficialConfig(context, account, timeout);
         Map<String, Object> role = fetchRole(context, account, timeout, true);
@@ -687,6 +698,15 @@ public class GameActionExecutor {
                                             Set<Integer> allowCodes,
                                             boolean allowDefaultIdempotent) {
         context.checkActive();
+        return sendPrepared(account, cmd, params, timeout, allowCodes, allowDefaultIdempotent);
+    }
+
+    private CommandOutcome sendPrepared(GameSessionManager.AccountSession account,
+                                        String cmd,
+                                        Map<String, Object> params,
+                                        Duration timeout,
+                                        Set<Integer> allowCodes,
+                                        boolean allowDefaultIdempotent) {
         GameSession session = account.session();
         try {
             GameCommandResult result = session.send(cmd, params, timeout);
@@ -746,35 +766,47 @@ public class GameActionExecutor {
         throw new StepExecutionException("参数 " + key + " 必须为布尔值");
     }
 
-    private static int intParam(Map<String, Object> params, String key, int fallback, int min, int max) {
+    private static int clampedIntParam(Map<String, Object> params, String key, int fallback, int min, int max) {
         Object value = params.get(key);
         if (value == null) {
             return fallback;
         }
-        if (!(value instanceof Number number)) {
-            throw new StepExecutionException("参数 " + key + " 必须为数字");
-        }
-        if (number instanceof Float || number instanceof Double) {
-            double d = number.doubleValue();
-            if (!Double.isFinite(d)) {
-                throw new StepExecutionException("参数 " + key + " 必须为有限数字");
-            }
-            if (d <= min) {
-                return min;
-            }
-            if (d >= max) {
-                return max;
-            }
-            return Math.max(min, Math.min(max, (int) d));
-        }
-        long valueLong = number.longValue();
-        if (valueLong <= min) {
+        long parsed = requireIntegralNumber(value, key);
+        if (parsed < min) {
             return min;
         }
-        if (valueLong >= max) {
+        if (parsed > max) {
             return max;
         }
-        return (int) valueLong;
+        return (int) parsed;
+    }
+
+    private static int strictIntParam(Map<String, Object> params, String key, int fallback, int min, int max) {
+        Object value = params.get(key);
+        if (value == null) {
+            return fallback;
+        }
+        long parsed = requireIntegralNumber(value, key);
+        if (parsed < min || parsed > max) {
+            throw new StepExecutionException("参数 " + key + " 必须在 " + min + ".." + max + " 之间");
+        }
+        return (int) parsed;
+    }
+
+    private static long requireIntegralNumber(Object value, String key) {
+        if (!(value instanceof Number number)) {
+            throw new StepExecutionException("参数 " + key + " 必须为整数");
+        }
+        if (number instanceof Byte || number instanceof Short
+                || number instanceof Integer || number instanceof Long) {
+            return number.longValue();
+        }
+        double d = number.doubleValue();
+        if (!Double.isFinite(d) || d != Math.rint(d)
+                || d < Long.MIN_VALUE || d > Long.MAX_VALUE) {
+            throw new StepExecutionException("参数 " + key + " 必须为有限整数");
+        }
+        return (long) d;
     }
 
     @SuppressWarnings("unchecked")
@@ -852,10 +884,11 @@ public class GameActionExecutor {
         }
 
         private void switchToTarget() {
+            context.checkActive();
             touched = true;
             context.log("INFO", "[" + account.accountName() + "] 切换" + purpose + "阵容 "
                     + originalTeamId + " -> " + targetTeamId);
-            sendWithHandling(context, account, "presetteam_saveteam",
+            sendPrepared(account, "presetteam_saveteam",
                     Map.of("teamId", targetTeamId), timeout, Set.of(), false);
             context.log("INFO", "[" + account.accountName() + "] " + purpose + "阵容已切换 teamId="
                     + targetTeamId);
@@ -935,7 +968,7 @@ public class GameActionExecutor {
                     boolParam(params, "share", true),
                     boolParam(params, "friendGold", true),
                     boolParam(params, "buyGold", true),
-                    intParam(params, "buyGoldTimes", 1, 1, MAX_BUY_GOLD_TIMES),
+                    clampedIntParam(params, "buyGoldTimes", 1, 1, MAX_BUY_GOLD_TIMES),
                     boolParam(params, "freeRecruit", true),
                     boolParam(params, "claimHangUp", true),
                     boolParam(params, "claimBottle", true),
@@ -945,11 +978,11 @@ public class GameActionExecutor {
                     boolParam(params, "clubSignIn", true),
                     boolParam(params, "claimMail", true),
                     boolParam(params, "arenaEnable", true),
-                    intParam(params, "arenaFormation", 1, 1, MAX_FORMATION_ID),
-                    intParam(params, "arenaMaxBattles", MAX_ARENA_BATTLES, 0, MAX_ARENA_BATTLES),
-                    intParam(params, "bossTimes", 2, 0, MAX_LEGION_BOSS_TIMES),
-                    intParam(params, "bossFormation", 1, 1, MAX_FORMATION_ID),
-                    intParam(params, "dailyBossTimes", MAX_DAILY_BOSS_TIMES, 0, MAX_DAILY_BOSS_TIMES),
+                    strictIntParam(params, "arenaFormation", 1, 1, MAX_FORMATION_ID),
+                    clampedIntParam(params, "arenaMaxBattles", MAX_ARENA_BATTLES, 0, MAX_ARENA_BATTLES),
+                    strictIntParam(params, "bossTimes", 2, 0, MAX_LEGION_BOSS_TIMES),
+                    strictIntParam(params, "bossFormation", 1, 1, MAX_FORMATION_ID),
+                    strictIntParam(params, "dailyBossTimes", MAX_DAILY_BOSS_TIMES, 0, MAX_DAILY_BOSS_TIMES),
                     boolParam(params, "claimDailyTaskPoints", true),
                     boolParam(params, "claimDailyPointRewards", true),
                     boolParam(params, "claimWeeklyPointRewards", false));
