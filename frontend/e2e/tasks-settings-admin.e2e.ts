@@ -298,15 +298,16 @@ test('任务模板校验/删除冲突、定时计划创建/分组快捷勾选/�
   await page.goto('/tasks/templates')
   await expect(page.getByText('每日签到', { exact: true })).toBeVisible()
 
-  // 模板：非法 JSON 校验 + 创建成功
+  // 模板：非法 JSON 校验（实时报错且禁用保存）+ 创建成功
   await page.getByRole('button', { name: '新建模板' }).click()
   const templateDialog = page.locator('.ant-modal')
   await templateDialog.getByPlaceholder('如 每日签到').fill('帮派战')
   await templateDialog.getByPlaceholder('如 daily_signin').fill('club_battle')
   await templateDialog.locator('textarea').fill('{bad')
-  await templateDialog.getByRole('button', { name: /保\s*存/ }).click()
   await expect(templateDialog.getByText('配置不是合法的 JSON 文本')).toBeVisible()
+  await expect(templateDialog.getByRole('button', { name: /保\s*存/ })).toBeDisabled()
   await templateDialog.locator('textarea').fill('{"rounds":3}')
+  await expect(templateDialog.getByRole('button', { name: /保\s*存/ })).toBeEnabled()
   await templateDialog.getByRole('button', { name: /保\s*存/ }).click()
   await expect(page.getByText('任务模板已创建')).toBeVisible()
   await expect(page.getByText('帮派战', { exact: true })).toBeVisible()
@@ -350,8 +351,9 @@ test('任务模板校验/删除冲突、定时计划创建/分组快捷勾选/�
   await expect(page).toHaveURL(new RegExp(`/tasks/runs/${RUN_ID}`))
   expect(requestLog).toContain(`POST /api/v1/scheduled-tasks/${newScheduleId}/runs`)
 
-  // Run 详情：步骤、日志增量轮询（2 秒）、取消
+  // Run 详情：步骤、日志增量轮询（2 秒降级标识）、取消
   await expect(page.getByText('登录游戏', { exact: true })).toBeVisible()
+  await expect(page.getByTestId('run-log-mode-tag')).toContainText('轮询降级（2 秒）')
   await expect(page.getByText('开始登录游戏')).toBeVisible()
   await expect(page.getByText('增量日志已到达')).toBeVisible({ timeout: 10_000 })
   expect(sseAttempts).toBeGreaterThanOrEqual(1)

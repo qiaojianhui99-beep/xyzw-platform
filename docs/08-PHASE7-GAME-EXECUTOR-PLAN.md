@@ -2,18 +2,18 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档性质 | Phase 7 专项实施计划与目标契约（P7-2A、P7-2B 已实现；P7-2C/2D 待实施；不替代 G7 验收记录） |
-| 文档版本 | v1.2（P7-2A、P7-2B 已落地，其余第二批契约待实施与验收） |
+| 文档性质 | Phase 7 专项实施计划与目标契约（P7-2A、P7-2B、P7-2C 已实现；P7-2D 真机联调待实施；不替代 G7 验收记录） |
+| 文档版本 | v1.3（P7-2A、P7-2B、P7-2C 已落地，P7-2D 真机联调与 G7 验收待执行） |
 | 编写日期 | 2026-12-18 |
 | 编写基线 | `10b8d99`（分支 `kettu/xyzwhelperv2-phase-7`，基于 `main` `0c51d55`；Phase 0～6 / G0～G6 已通过） |
 | 主要读者 | 后端开发、前端开发、AI 协作会话、测试联调者、项目评审者 |
 | 硬性红线索引 | 第 1.1 节（微信扫码、凭据零泄露、UNKNOWN 不重发、服务端状态、不擅自推送） |
 | G7 门禁目标 | 第 6.3 节；代码与全量门禁实跑前不生成 `docs/api/G7-VERIFICATION.md` |
 | 使用方法 | 先看第 1～2 节确认边界；实现时按第 3～5 节契约与示例逐项落地；测试与验收按第 6 节执行；安全核对按第 7 节执行 |
-| 边界 | P7-2A 核心日常闭环与 P7-2B 9 类批量动作已落地；P7-2C/2D 尚未落地；`docs/api/G7-VERIFICATION.md` 只能在第二批全部实现并实跑全量门禁后生成 |
+| 边界 | P7-2A 核心日常闭环、P7-2B 9 类批量动作与 P7-2C 前端可视化观测已落地；P7-2D 真实游戏服测试号首测尚未执行；`docs/api/G7-VERIFICATION.md` 只能在真机联调完成并实跑全量门禁后生成 |
 | 旧版参考（只读） | `src/utils/dailyTaskRunner.js`、`dailyTaskState.js`、`presetTeamInfo.js`、`src/utils/batch/tasksTower.js`、`tasksItem.js`、`tasksStore.js`、`tasksDungeon.js`、`tasksCampChallenge.js`、`tasksLegacy.js`、`blackMarketConfig.js` |
 
-> **重要：** 第 3 节 P7-2A 核心日常闭环与第 4 节 P7-2B 9 类批量动作已按本文契约落地并通过自动化测试；第 5 节仍是**实施目标契约**，不是「已经上线」的说明。G7 尚未验收，不得先把整批计划写成通过；其余批次完成后回填 `docs/07-NEXT-STEPS.md`，全部第二批完成并实跑门禁后再生成 `docs/api/G7-VERIFICATION.md`。
+> **重要：** 第 3 节 P7-2A 核心日常闭环、第 4 节 P7-2B 9 类批量动作与第 5 节 P7-2C 前端可视化观测（5.1/5.2；5.3 Token 探活按可选未增 REST 契约）已落地并通过自动化与浏览器核验；G7 仍需完成真实游戏服测试号首测（`role_sync` 与 `hang_up_claim`），未实测前不生成 `docs/api/G7-VERIFICATION.md`。
 
 ---
 
@@ -24,7 +24,7 @@ Phase 7 分为两批：
 | 批次 | 状态 | 范围 |
 |---|---|---|
 | 第一批（`10b8d99`） | 已落地 | 真实游戏 WebSocket 会话层、凭据解析与 SSRF 白名单、10 类基础预设、通用 `game`/`game_cmd` 单命令、嵌入式 RFC 6455 测试、模板一键预设入口 |
-| 第二批（本文） | P7-2A、P7-2B 已落地；其余待实施 | 服务端状态驱动的日常闭环、阵容自动切换与恢复、竞技场/军团与每日 BOSS（P7-2A 已完成）；9 类高频批量专项动作（P7-2B 已完成）；模板表单化配置、Run 日志筛选、真机联调准备与 G7 验证（待实施） |
+| 第二批（本文） | P7-2A、P7-2B、P7-2C 已落地；待 P7-2D 真机首测 | 服务端状态驱动的日常闭环、阵容自动切换与恢复、竞技场/军团与每日 BOSS（P7-2A 已完成）；9 类高频批量专项动作（P7-2B 已完成）；模板表单化配置与 Run 日志筛选（P7-2C 已完成）；真机联调与 G7 验证（待执行） |
 
 第二批完成后的用户目标：在 Task 模板中选择业务预设即可按服务器真实快照补差；多账号批量执行可观测、可取消、可排障；凭据只经保险箱在 Worker 内存中使用；任何结果不确定的写命令都不会被自动重发。
 
@@ -107,8 +107,8 @@ Phase 7 分为两批：
 - 第一批基线时 `GameSessionAndWorkerIntegrationTest` 有 3 个用例；P7-2A 扩展为 19 个，P7-2B 再扩展为 45 个，新增核心日常闭环、9 类批量动作、阵容恢复（成功/失败/取消/UNKNOWN/恢复失败）、官方配置与领奖、竞技场/BOSS、宝库/营地及日志/审计零泄露覆盖。
 - 当前 `GameCredentialParserAndHangUpTest` 3 个用例覆盖：JSON/Base64/纯 Token 解析与脱敏、SSRF 白名单、基于服务端时间的挂机槽位计算。
 - 第二批要修复的已登记漂移：
-  1. `frontend/src/pages/tasks/RunDetailPage.tsx` 仍硬编码「每 2 秒轮询」，而 `useRunLogs.ts` 已经是 SSE 优先、失败降级轮询；
-  2. `frontend/src/utils/taskHelpers.ts` 的 `GAME_TASK_PRESETS` 只有 7 项，缺少后端已有的 `club_sign_in`、`bottle_claim`、`collection_free`；
+  1. ~~`frontend/src/pages/tasks/RunDetailPage.tsx` 仍硬编码「每 2 秒轮询」，而 `useRunLogs.ts` 已经是 SSE 优先、失败降级轮询~~（P7-2C 已解决）；
+  2. ~~`frontend/src/utils/taskHelpers.ts` 的 `GAME_TASK_PRESETS` 只有 7 项，缺少后端已有的 `club_sign_in`、`bottle_claim`、`collection_free`~~（P7-2C 已补齐全部 19 项）；
   3. ~~`daily_routine` 尚未接入 `system_getdatabundlever` / `role.dailyTask` / 阵容 / 竞技场 / BOSS~~（P7-2A 已解决）。
 
 ---
@@ -651,7 +651,7 @@ BOSS 流程：
 
 ---
 
-## 5. 第二批第三步：前端可视化配置与运行观测升级
+## 5. 第二批第三步：前端可视化配置与运行观测升级（P7-2C 已实现）
 
 ### 5.1 `TemplatesPage.tsx`：表单配置与高级 JSON 双向同步
 

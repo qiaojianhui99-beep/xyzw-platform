@@ -1,31 +1,46 @@
 import {
   ArrowDownOutlined,
   ArrowLeftOutlined,
+  ClearOutlined,
   ReloadOutlined,
+  SearchOutlined,
   StopOutlined,
+  WifiOutlined,
 } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Alert,
   App,
+  AutoComplete,
   Button,
   Card,
+  Checkbox,
   Descriptions,
   Empty,
+  Input,
   Popconfirm,
   Space,
   Spin,
   Tag,
   Typography,
 } from 'antd'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { queryKeys } from '../../api/queryKeys'
 import { tasksApi, type TaskLog, type TaskRunStep } from '../../api/tasks'
 import { RunStatusTag } from '../../components/common/StatusTags'
 import { formatDateTime } from '../../utils/format'
+import {
+  ALL_LOG_LEVELS,
+  DEFAULT_RUN_LOG_FILTER,
+  extractLogAccountNames,
+  filterRunLogs,
+  hasActiveLogFilter,
+  type LogLevelCategory,
+  type RunLogFilter,
+} from '../../utils/logFilter'
 import { apiErrorMessage } from '../../utils/request'
-import { useRunLogs } from './useRunLogs'
+import { describeRunLogMode, useRunLogs } from './useRunLogs'
 
 const { Text } = Typography
 
@@ -78,16 +93,22 @@ function LogLine({ log }: { log: TaskLog }) {
 }
 
 function LogPanel({ runId }: { runId: string }) {
-  const logs = useRunLogs(runId)
+  const { logs, mode } = useRunLogs(runId)
+  const [filter, setFilter] = useState<RunLogFilter>(DEFAULT_RUN_LOG_FILTER)
   const [autoScroll, setAutoScroll] = useState(true)
   const containerRef = useRef<HTMLDivElement | null>(null)
+
+  const accountNames = useMemo(() => extractLogAccountNames(logs), [logs])
+  const filteredLogs = useMemo(() => filterRunLogs(logs, filter), [logs, filter])
+  const activeFilter = useMemo(() => hasActiveLogFilter(filter), [filter])
+  const modeDisplay = describeRunLogMode(mode)
 
   useEffect(() => {
     const el = containerRef.current
     if (autoScroll && el) {
       el.scrollTop = el.scrollHeight
     }
-  }, [logs, autoScroll])
+  }, [filteredLogs, autoScroll])
 
   const handleScroll = () => {
     const el = containerRef.current
@@ -102,17 +123,25 @@ function LogPanel({ runId }: { runId: string }) {
     if (el) el.scrollTop = el.scrollHeight
   }
 
+  const clearFilters = () => {
+    setFilter(DEFAULT_RUN_LOG_FILTER)
+  }
+
   return (
     <Card
       className="console-card"
       title="运行日志"
       extra={
-        <Space size={8}>
-          <Text type="secondary" style={{ fontSize: 12 }}>
-            共 {logs.length} 条（上限 1000）
+        <Space size={8} wrap>
+          <Text type="secondary" style={{ fontSize: 12 }} data-testid="run-log-count">
+            显示 {filteredLogs.length} / 共 {logs.length} 条（内存上限 1000）
           </Text>
-          <Tag icon={<ReloadOutlined spin />} color="processing">
-            每 2 秒轮询
+          <Tag
+            data-testid="run-log-mode-tag"
+            icon={modeDisplay.spinning ? <ReloadOutlined spin /> : <WifiOutlined />}
+            color={modeDisplay.color}
+          >
+            {modeDisplay.label}
           </Tag>
           {!autoScroll && (
             <Button size="small" icon={<ArrowDownOutlined />} onClick={resumeAutoScroll}>
@@ -122,6 +151,65 @@ function LogPanel({ runId }: { runId: string }) {
         </Space>
       }
     >
+      <div
+        data-testid="run-log-filters"
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          gap: 10,
+          marginBottom: 12,
+          padding: '8px 10px',
+          borderRadius: 8,
+          border: '1px solid var(--color-border)',
+          background: 'var(--color-surface-muted)',
+        }}
+      >
+        <Space size={6} align="center">
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            级别：
+          </Text>
+          <Checkbox.Group<LogLevelCategory>
+            value={[...filter.levels]}
+            options={ALL_LOG_LEVELS.map((lvl) => ({ label: lvl, value: lvl }))}
+            onChange={(values) =>
+              setFilter((prev) => ({ ...prev, levels: values as LogLevelCategory[] }))
+            }
+          />
+        </Space>
+
+        <Input
+          size="small"
+          allowClear
+          aria-label="按关键词筛选日志"
+          placeholder="搜索日志关键词"
+          prefix={<SearchOutlined style={{ color: 'var(--color-text-muted)' }} />}
+          value={filter.keyword}
+          onChange={(e) => setFilter((prev) => ({ ...prev, keyword: e.target.value }))}
+          style={{ width: 200 }}
+        />
+
+        <AutoComplete
+          size="small"
+          allowClear
+          aria-label="按账号筛选日志"
+          placeholder="按账号筛选（如 [主力号]）"
+          value={filter.account}
+          options={accountNames.map((name) => ({ value: name, label: name }))}
+          onChange={(value) => setFilter((prev) => ({ ...prev, account: value ?? '' }))}
+          style={{ width: 210 }}
+        />
+
+        <Button
+          size="small"
+          icon={<ClearOutlined />}
+          disabled={!activeFilter}
+          onClick={clearFilters}
+        >
+          清空筛选
+        </Button>
+      </div>
+
       {!autoScroll && (
         <Alert
           type="info"
@@ -135,6 +223,7 @@ function LogPanel({ runId }: { runId: string }) {
           }
         />
       )}
+
       <div
         ref={containerRef}
         onScroll={handleScroll}
@@ -154,8 +243,21 @@ function LogPanel({ runId }: { runId: string }) {
       >
         {logs.length === 0 ? (
           <Text type="secondary">暂无日志（Worker 产生日志后将自动增量显示）</Text>
+        ) : filteredLogs.length === 0 ? (
+          <div style={{ padding: '48px 0', textAlign: 'center' }}>
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description="当前筛选条件下无匹配日志"
+            >
+              <Button size="small" onClick={clearFilters}>
+                清空筛选
+              </Button>
+            </Empty>
+          </div>
         ) : (
-          logs.map((log) => <LogLine key={`${log.seq ?? log.id ?? log.createdAt}`} log={log} />)
+          filteredLogs.map((log) => (
+            <LogLine key={`${log.seq ?? log.id ?? log.createdAt}`} log={log} />
+          ))
         )}
       </div>
     </Card>
@@ -168,35 +270,35 @@ function StepItem({ step }: { step: TaskRunStep }) {
       ? null
       : JSON.stringify(step.checkpoint, null, 2)
   return (
-    <Space direction="vertical" size={6} style={{ width: '100%' }}>
-        <Space wrap size={10}>
-          <Tag className="mono-num" style={{ marginInlineEnd: 0 }}>
-            步骤 {step.stepNo ?? '-'}
-          </Tag>
-          <Text strong>{step.name || '未命名步骤'}</Text>
-          <RunStatusTag status={step.status} />
-          <Text type="secondary" className="mono-num" style={{ fontSize: 12 }}>
-            {formatDateTime(step.updatedAt)}
-          </Text>
-        </Space>
-        {checkpoint && (
-          <pre
-            className="mono-num"
-            style={{
-              margin: 0,
-              padding: '8px 10px',
-              borderRadius: 6,
-              background: 'var(--color-surface-muted)',
-              border: '1px solid var(--color-border)',
-              fontSize: 12,
-              whiteSpace: 'pre-wrap',
-              wordBreak: 'break-word',
-              color: 'var(--color-text-secondary)',
-            }}
-          >
-            {checkpoint}
-          </pre>
-        )}
+    <Space orientation="vertical" size={6} style={{ width: '100%' }}>
+      <Space wrap size={10}>
+        <Tag className="mono-num" style={{ marginInlineEnd: 0 }}>
+          步骤 {step.stepNo ?? '-'}
+        </Tag>
+        <Text strong>{step.name || '未命名步骤'}</Text>
+        <RunStatusTag status={step.status} />
+        <Text type="secondary" className="mono-num" style={{ fontSize: 12 }}>
+          {formatDateTime(step.updatedAt)}
+        </Text>
+      </Space>
+      {checkpoint && (
+        <pre
+          className="mono-num"
+          style={{
+            margin: 0,
+            padding: '8px 10px',
+            borderRadius: 6,
+            background: 'var(--color-surface-muted)',
+            border: '1px solid var(--color-border)',
+            fontSize: 12,
+            whiteSpace: 'pre-wrap',
+            wordBreak: 'break-word',
+            color: 'var(--color-text-secondary)',
+          }}
+        >
+          {checkpoint}
+        </pre>
+      )}
     </Space>
   )
 }
@@ -231,7 +333,7 @@ function RunDetailContent({ runId }: { runId: string }) {
   const steps = run?.steps ?? []
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
+    <Space orientation="vertical" size={16} style={{ width: '100%' }}>
       <Card className="console-card" styles={{ body: { padding: '16px 20px' } }}>
         <div
           style={{

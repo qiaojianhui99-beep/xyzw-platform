@@ -1,13 +1,38 @@
 import { describe, expect, it } from 'vitest'
 import {
+  findGameTaskPreset,
   formatConfigSummary,
   GAME_TASK_PRESETS,
+  getTemplateConfigBytes,
   isUuid,
+  MAX_TEMPLATE_CONFIG_BYTES,
   mergeGroupTargets,
   parseTemplateConfig,
   removeTargets,
   validateCronExpr,
 } from './taskHelpers'
+
+const EXPECTED_BACKEND_PRESET_KINDS = [
+  'daily_routine',
+  'hang_up_claim',
+  'game_sign_in',
+  'role_sync',
+  'open_box',
+  'black_market',
+  'claim_mail',
+  'club_sign_in',
+  'bottle_claim',
+  'collection_free',
+  'climb_tower',
+  'climb_weird_tower',
+  'batch_fish',
+  'batch_recruit',
+  'black_market_sync',
+  'redeem_codes',
+  'boss_tower',
+  'camp_challenge',
+  'legacy_claim',
+] as const
 
 describe('taskHelpers', () => {
   it('parses template config JSON object and treats blank as {}', () => {
@@ -15,7 +40,7 @@ describe('taskHelpers', () => {
     expect(parseTemplateConfig('{"a":1}')).toEqual({ ok: true, value: { a: 1 } })
   })
 
-  it('rejects invalid JSON, non-object JSON and >64KB config', () => {
+  it('rejects invalid JSON, non-object JSON and >64KB config (exact UTF-8 boundary)', () => {
     const invalid = parseTemplateConfig('{bad')
     expect(invalid.ok).toBe(false)
     if (!invalid.ok) expect(invalid.error).toContain('JSON')
@@ -24,9 +49,18 @@ describe('taskHelpers', () => {
     expect(array.ok).toBe(false)
     if (!array.ok) expect(array.error).toContain('对象')
 
-    const huge = parseTemplateConfig(JSON.stringify({ a: 'x'.repeat(64 * 1024) }))
-    expect(huge.ok).toBe(false)
-    if (!huge.ok) expect(huge.error).toContain('64KB')
+    // 刚好 65536 字节合法，65537 字节拒绝
+    const overhead = getTemplateConfigBytes({ a: '' })
+    const exactOk = parseTemplateConfig(
+      JSON.stringify({ a: 'x'.repeat(MAX_TEMPLATE_CONFIG_BYTES - overhead) }),
+    )
+    expect(exactOk.ok).toBe(true)
+
+    const oneByteOver = parseTemplateConfig(
+      JSON.stringify({ a: 'x'.repeat(MAX_TEMPLATE_CONFIG_BYTES - overhead + 1) }),
+    )
+    expect(oneByteOver.ok).toBe(false)
+    if (!oneByteOver.ok) expect(oneByteOver.error).toContain('64KB')
   })
 
   it('validates 6-field cron expressions', () => {
@@ -52,16 +86,22 @@ describe('taskHelpers', () => {
     expect(formatConfigSummary(null)).toBe('{}')
   })
 
-  it('provides valid game task presets within kind and config limits', () => {
-    expect(GAME_TASK_PRESETS.length).toBeGreaterThanOrEqual(5)
+  it('covers all 19 backend PRESET_GAME_ACTIONS within kind and config limits', () => {
+    expect(GAME_TASK_PRESETS).toHaveLength(19)
     const keys = new Set<string>()
+    const kinds = new Set<string>()
     for (const preset of GAME_TASK_PRESETS) {
       expect(keys.has(preset.key)).toBe(false)
       keys.add(preset.key)
+      kinds.add(preset.kind)
       expect(preset.kind.length).toBeGreaterThan(0)
       expect(preset.kind.length).toBeLessThanOrEqual(32)
       const parsed = parseTemplateConfig(JSON.stringify(preset.config))
       expect(parsed.ok).toBe(true)
+    }
+    for (const expectedKind of EXPECTED_BACKEND_PRESET_KINDS) {
+      expect(kinds.has(expectedKind)).toBe(true)
+      expect(findGameTaskPreset(expectedKind)).toBeDefined()
     }
   })
 })

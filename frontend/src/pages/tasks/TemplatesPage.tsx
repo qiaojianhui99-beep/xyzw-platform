@@ -16,6 +16,7 @@ import {
   Input,
   Modal,
   Popconfirm,
+  Segmented,
   Space,
   Table,
   Tag,
@@ -31,9 +32,18 @@ import { apiErrorCode, apiErrorMessage } from '../../utils/request'
 import {
   formatConfigSummary,
   GAME_TASK_PRESETS,
+  getTemplateConfigBytes,
+  MAX_TEMPLATE_CONFIG_BYTES,
   parseTemplateConfig,
   type GameTaskPreset,
 } from '../../utils/taskHelpers'
+import {
+  getTemplateFormSchema,
+  hasAdvancedSteps,
+  mergeFormFieldIntoConfig,
+  validateConfigForForm,
+} from '../../utils/templateConfigForm'
+import { TemplateConfigFormPanel } from './TemplateConfigFormPanel'
 
 const { Text } = Typography
 
@@ -42,15 +52,46 @@ interface TemplateFormValues {
   kind: string
 }
 
+type ConfigEditorMode = 'form' | 'json'
+
+function toConfigObject(raw: unknown): Record<string, unknown> {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    return { ...(raw as Record<string, unknown>) }
+  }
+  return {}
+}
+
+function measureLiveBytes(configText: string): number {
+  const trimmed = configText.trim()
+  if (!trimmed) return 2
+  try {
+    const parsed: unknown = JSON.parse(trimmed)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return getTemplateConfigBytes(parsed as Record<string, unknown>)
+    }
+  } catch {
+    // 非法 JSON 时按原始文本 UTF-8 字节计数
+  }
+  return new TextEncoder().encode(configText).length
+}
+
+const DAILY_AND_SINGLE_PRESETS = GAME_TASK_PRESETS.filter((p) => p.category !== 'batch')
+const BATCH_PRESETS = GAME_TASK_PRESETS.filter((p) => p.category === 'batch')
+
 export function TemplatesPage() {
-  const { message } = App.useApp()
+  const { message, modal } = App.useApp()
   const queryClient = useQueryClient()
 
   const [editorOpen, setEditorOpen] = useState(false)
   const [editing, setEditing] = useState<TaskTemplate | null>(null)
+  const [currentConfig, setCurrentConfig] = useState<Record<string, unknown>>({})
   const [configText, setConfigText] = useState('{}')
   const [configError, setConfigError] = useState<string | null>(null)
+  const [configMode, setConfigMode] = useState<ConfigEditorMode>('json')
+  const [modeNotice, setModeNotice] = useState<string | null>(null)
+  const [isDirty, setIsDirty] = useState(false)
   const [form] = Form.useForm<TemplateFormValues>()
+  const watchedKind = Form.useWatch('kind', form) ?? ''
 
   const templatesQuery = useQuery({
     queryKey: queryKeys.taskTemplates,
@@ -79,6 +120,7 @@ export function TemplatesPage() {
       message.success(editing ? '任务模板已更新' : '任务模板已创建')
       setEditorOpen(false)
       setEditing(null)
+      setIsDirty(false)
     },
     onError: (error) => message.error(apiErrorMessage(error, '保存任务模板失败')),
   })
@@ -99,32 +141,137 @@ export function TemplatesPage() {
   })
 
   const openEditor = (template?: TaskTemplate) => {
+    const initialKind = template?.kind ?? ''
+    const initialConfig = toConfigObject(template?.config)
+    const compat = validateConfigForForm(initialKind, initialConfig)
+
     setEditing(template ?? null)
+    setCurrentConfig(initialConfig)
+    setConfigText(JSON.stringify(initialConfig, null, 2))
     setConfigError(null)
-    setConfigText(
-      template ? JSON.stringify(template.config ?? {}, null, 2) : '{}',
-    )
+    setIsDirty(false)
+
+    if (compat.ok) {
+      setConfigMode('form')
+      setModeNotice(null)
+    } else {
+      setConfigMode('json')
+      setModeNotice(compat.code === 'NO_SCHEMA' ? null : compat.reason)
+    }
+
     form.setFieldsValue({
       name: template?.name ?? '',
-      kind: template?.kind ?? '',
+      kind: initialKind,
     })
     setEditorOpen(true)
   }
 
-  const applyPreset = (preset: GameTaskPreset) => {
+  const commitPreset = (preset: GameTaskPreset) => {
     const currentName = form.getFieldValue('name')
+    const clonedConfig = JSON.parse(JSON.stringify(preset.config)) as Record<string, unknown>
     form.setFieldsValue({
       name: currentName && String(currentName).trim() ? currentName : preset.defaultName,
       kind: preset.kind,
     })
-    setConfigText(JSON.stringify(preset.config, null, 2))
+    setCurrentConfig(clonedConfig)
+    setConfigText(JSON.stringify(clonedConfig, null, 2))
     setConfigError(null)
+    setModeNotice(null)
+    setConfigMode(getTemplateFormSchema(preset.kind) ? 'form' : 'json')
+    setIsDirty(true)
+  }
+
+  const applyPreset = (preset: GameTaskPreset) => {
+    if (isDirty) {
+      modal.confirm({
+        title: `确认套用预设“${preset.label}”？`,
+        content: '当前编辑器有未保存改动，套用预设将重置任务类型与配置内容。',
+        okText: '确认套用',
+        cancelText: '取消',
+        onOk: () => commitPreset(preset),
+      })
+      return
+    }
+    commitPreset(preset)
   }
 
   const closeEditor = () => {
     setEditorOpen(false)
     setEditing(null)
     setConfigError(null)
+    setModeNotice(null)
+    setIsDirty(false)
+  }
+
+  const handleModeChange = (nextMode: ConfigEditorMode) => {
+    if (nextMode === configMode) return
+    if (nextMode === 'json') {
+      setConfigText(JSON.stringify(currentConfig, null, 2))
+      setConfigError(null)
+      setConfigMode('json')
+      return
+    }
+    // 从高级 JSON 切回表单视图：必须先校验合法性、steps 与字段类型
+    const parsed = parseTemplateConfig(configText)
+    if (!parsed.ok) {
+      setConfigError(parsed.error)
+      setModeNotice('JSON 配置存在错误，修复后才可切换至表单视图')
+      return
+    }
+    const compat = validateConfigForForm(watchedKind, parsed.value)
+    if (!compat.ok) {
+      setCurrentConfig(parsed.value)
+      setModeNotice(compat.reason)
+      return
+    }
+    setCurrentConfig(parsed.value)
+    setConfigError(null)
+    setModeNotice(null)
+    setConfigMode('form')
+  }
+
+  const handleFormFieldChange = (key: string, value: unknown) => {
+    const nextConfig = mergeFormFieldIntoConfig(currentConfig, key, value)
+    const nextText = JSON.stringify(nextConfig, null, 2)
+    setCurrentConfig(nextConfig)
+    setConfigText(nextText)
+    setIsDirty(true)
+    const parsed = parseTemplateConfig(nextText)
+    setConfigError(parsed.ok ? null : parsed.error)
+  }
+
+  const handleJsonChange = (nextText: string) => {
+    setConfigText(nextText)
+    setIsDirty(true)
+    const parsed = parseTemplateConfig(nextText)
+    if (parsed.ok) {
+      setCurrentConfig(parsed.value)
+      setConfigError(null)
+      if (hasAdvancedSteps(parsed.value)) {
+        setModeNotice(
+          '检测到高级步骤编排（config.steps），推荐留在高级 JSON 中编辑，表单不会覆盖 steps',
+        )
+      } else {
+        setModeNotice(null)
+      }
+    } else {
+      // 非法 JSON / 非对象 / 超限时保留上一份有效对象并立即提示错误
+      setConfigError(parsed.error)
+    }
+  }
+
+  const handleKindChange = (nextKind: string) => {
+    setIsDirty(true)
+    if (configMode === 'form') {
+      const compat = validateConfigForForm(nextKind, currentConfig)
+      if (!compat.ok) {
+        setConfigText(JSON.stringify(currentConfig, null, 2))
+        setConfigMode('json')
+        setModeNotice(compat.code === 'NO_SCHEMA' ? null : compat.reason)
+      } else {
+        setModeNotice(null)
+      }
+    }
   }
 
   const handleSubmit = async () => {
@@ -159,7 +306,7 @@ export function TemplatesPage() {
       title: '任务类型',
       dataIndex: 'kind',
       key: 'kind',
-      width: 160,
+      width: 170,
       render: (kind: string | undefined) => <Tag color="blue">{kind}</Tag>,
     },
     {
@@ -230,12 +377,15 @@ export function TemplatesPage() {
   ]
 
   const liveConfig = parseTemplateConfig(configText)
-  const configBytes = liveConfig.ok
-    ? new TextEncoder().encode(JSON.stringify(liveConfig.value)).length
-    : null
+  const liveBytes = measureLiveBytes(configText)
+  const isOverBytesLimit = liveBytes > MAX_TEMPLATE_CONFIG_BYTES
+  const activeSchema = getTemplateFormSchema(watchedKind)
+  const effectiveError = configError ?? (liveConfig.ok ? null : liveConfig.error)
+  const effectiveMode: ConfigEditorMode =
+    configMode === 'form' && activeSchema && !hasAdvancedSteps(currentConfig) ? 'form' : 'json'
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
+    <Space orientation="vertical" size={16} style={{ width: '100%' }}>
       <Card className="console-card" styles={{ body: { padding: '16px 20px' } }}>
         <div
           style={{
@@ -249,7 +399,7 @@ export function TemplatesPage() {
           <Space>
             <Text strong>任务模板（{templates.length}）</Text>
             <Text type="secondary" style={{ fontSize: 13 }}>
-              定义任务类型与 JSON 配置，供定时计划引用
+              支持表单可视化与高级 JSON 双向配置，供定时计划引用
             </Text>
           </Space>
           <Space wrap>
@@ -307,30 +457,62 @@ export function TemplatesPage() {
         onCancel={closeEditor}
         onOk={() => void handleSubmit()}
         confirmLoading={saveMutation.isPending}
+        okButtonProps={{ disabled: !liveConfig.ok || isOverBytesLimit }}
         okText="保存"
         cancelText="取消"
-        width={560}
+        width={720}
         forceRender
       >
-        <Form<TemplateFormValues> form={form} layout="vertical" requiredMark="optional">
+        <Form<TemplateFormValues>
+          form={form}
+          layout="vertical"
+          requiredMark="optional"
+          onValuesChange={() => setIsDirty(true)}
+        >
           <Form.Item
-            label="真实游戏业务预设（一键填充）"
-            extra="点击预设快速填入 Worker 支持的游戏会话任务类型与推荐参数，保存后可直接在定时计划中触发执行"
+            label={`真实游戏业务预设（共 ${GAME_TASK_PRESETS.length} 项，点击一键填充）`}
+            extra="套用预设会自动填入 Worker 支持的 task kind 与默认参数；有未保存改动时先二次确认"
           >
-            <Space size={[6, 6]} wrap>
-              {GAME_TASK_PRESETS.map((preset) => (
-                <Tooltip key={preset.key} title={preset.description}>
-                  <Button
-                    size="small"
-                    type="dashed"
-                    onClick={() => applyPreset(preset)}
-                  >
-                    {preset.label}
-                  </Button>
-                </Tooltip>
-              ))}
+            <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+              <div>
+                <Text type="secondary" style={{ fontSize: 12, marginRight: 8 }}>
+                  日常与单步：
+                </Text>
+                <Space size={[6, 6]} wrap>
+                  {DAILY_AND_SINGLE_PRESETS.map((preset) => (
+                    <Tooltip key={preset.key} title={preset.description}>
+                      <Button
+                        size="small"
+                        type={watchedKind.trim().toLowerCase() === preset.kind ? 'primary' : 'dashed'}
+                        onClick={() => applyPreset(preset)}
+                      >
+                        {preset.label}
+                      </Button>
+                    </Tooltip>
+                  ))}
+                </Space>
+              </div>
+              <div>
+                <Text type="secondary" style={{ fontSize: 12, marginRight: 8 }}>
+                  批量专项：
+                </Text>
+                <Space size={[6, 6]} wrap>
+                  {BATCH_PRESETS.map((preset) => (
+                    <Tooltip key={preset.key} title={preset.description}>
+                      <Button
+                        size="small"
+                        type={watchedKind.trim().toLowerCase() === preset.kind ? 'primary' : 'dashed'}
+                        onClick={() => applyPreset(preset)}
+                      >
+                        {preset.label}
+                      </Button>
+                    </Tooltip>
+                  ))}
+                </Space>
+              </div>
             </Space>
           </Form.Item>
+
           <Form.Item
             name="name"
             label="模板名称"
@@ -338,34 +520,66 @@ export function TemplatesPage() {
           >
             <Input maxLength={128} showCount placeholder="如 每日签到" />
           </Form.Item>
+
           <Form.Item
             name="kind"
             label="任务类型"
             rules={[{ required: true, whitespace: true, message: '请输入任务类型' }]}
-            extra="任务类型标识（最长 32 字符），如 daily_signin、club_battle"
+            extra="任务类型标识（最长 32 字符），内置 19 类游戏任务支持表单视图"
           >
-            <Input maxLength={32} showCount placeholder="如 daily_signin" />
+            <Input
+              maxLength={32}
+              showCount
+              placeholder="如 daily_signin"
+              onChange={(e) => handleKindChange(e.target.value)}
+            />
           </Form.Item>
+
           <Form.Item
-            label="任务配置（JSON 对象）"
+            label={
+              <Space size={12}>
+                <span>任务配置</span>
+                <Segmented<ConfigEditorMode>
+                  size="small"
+                  data-testid="template-config-mode"
+                  value={effectiveMode}
+                  options={[
+                    { label: '表单视图', value: 'form', disabled: !activeSchema },
+                    { label: '高级 JSON', value: 'json' },
+                  ]}
+                  onChange={(value) => handleModeChange(value)}
+                />
+              </Space>
+            }
             required={false}
-            validateStatus={configError ? 'error' : undefined}
+            validateStatus={effectiveError ? 'error' : undefined}
             help={
-              configError ??
-              `序列化后上限 64KB${configBytes !== null ? `，当前 ${configBytes} 字节` : ''}`
+              effectiveError ??
+              `序列化后上限 64KB（65536 字节），当前 ${liveBytes} 字节${
+                effectiveMode === 'form' ? '（未知扩展键在切换和保存时自动保留）' : ''
+              }`
             }
           >
-            <Input.TextArea
-              value={configText}
-              onChange={(e) => {
-                setConfigText(e.target.value)
-                setConfigError(null)
-              }}
-              rows={8}
-              spellCheck={false}
-              style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}
-              placeholder='{"key":"value"}'
-            />
+            <Space orientation="vertical" size={10} style={{ width: '100%' }}>
+              {modeNotice && <Alert type="warning" showIcon title={modeNotice} />}
+
+              {effectiveMode === 'form' && activeSchema ? (
+                <TemplateConfigFormPanel
+                  schema={activeSchema}
+                  config={currentConfig}
+                  onChangeField={handleFormFieldChange}
+                />
+              ) : (
+                <Input.TextArea
+                  value={configText}
+                  onChange={(e) => handleJsonChange(e.target.value)}
+                  rows={10}
+                  spellCheck={false}
+                  style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}
+                  placeholder='{"key":"value"}'
+                />
+              )}
+            </Space>
           </Form.Item>
         </Form>
       </Modal>

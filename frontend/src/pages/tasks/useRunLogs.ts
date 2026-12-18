@@ -9,17 +9,49 @@ const LOG_BATCH_LIMIT = 200
 const STREAM_RECONNECT_BASE_MS = 1000
 const STREAM_RECONNECT_MAX_MS = 5000
 
-type LogMode = 'none' | 'stream' | 'poll'
+export type RunLogMode = 'none' | 'connecting' | 'stream' | 'poll' | 'hidden'
+
+export interface RunLogsResult {
+  logs: TaskLog[]
+  mode: RunLogMode
+}
+
+export interface RunLogModeDisplay {
+  label: string
+  color: 'success' | 'processing' | 'warning' | 'default'
+  spinning: boolean
+}
+
+/** 将内部日志传输模式映射为 RunDetailPage 展示标签。 */
+export function describeRunLogMode(mode: RunLogMode): RunLogModeDisplay {
+  switch (mode) {
+    case 'stream':
+      return { label: '实时 SSE', color: 'success', spinning: false }
+    case 'poll':
+      return { label: '轮询降级（2 秒）', color: 'warning', spinning: true }
+    case 'connecting':
+      return { label: '连接中', color: 'processing', spinning: true }
+    case 'hidden':
+      return { label: '已暂停', color: 'default', spinning: false }
+    case 'none':
+    default:
+      return { label: '未连接', color: 'default', spinning: false }
+  }
+}
 
 /**
- * Run 日志 Hook（Phase 5 P5-4）：
+ * Run 日志 Hook（Phase 5 P5-4 + Phase 7 P7-2C）：
  * - 优先走 Bearer 流式 fetch 订阅 SSE（Last-Event-ID 断线重连补齐，seq 去重）；
  * - 接口不可用/非 SSE/网络失败时自动降级为 2 秒增量轮询，SSE 收到的最新 seq 作为起点；
- * - document.hidden 时停止 SSE/轮询，标签页重新可见时按已收 seq 恢复；
- * - 内存最多保留 1000 条日志。
+ * - document.hidden 时停止 SSE/轮询并切为 hidden 状态，标签页重新可见时按已收 seq 恢复；
+ * - 内存最多保留 1000 条日志，并暴露当前传输模式供 UI 展示。
  */
-export function useRunLogs(runId: string | undefined): TaskLog[] {
-  const [snapshot, setSnapshot] = useState<{ runId?: string; logs: TaskLog[] }>({ logs: [] })
+export function useRunLogs(runId: string | undefined): RunLogsResult {
+  const [snapshot, setSnapshot] = useState<{
+    runId?: string
+    logs: TaskLog[]
+    mode: RunLogMode
+  }>({ logs: [], mode: 'none' })
 
   useEffect(() => {
     if (!runId) return
@@ -30,13 +62,19 @@ export function useRunLogs(runId: string | undefined): TaskLog[] {
     let reconnectTimer: number | null = null
     let pollTimer: number | null = null
     let poller: IncrementalLogPoller | null = null
-    let mode: LogMode = 'none'
+    let mode: RunLogMode = 'none'
     let reconnectAttempts = 0
+
+    const publish = (nextMode: RunLogMode = mode) => {
+      if (disposed) return
+      mode = nextMode
+      setSnapshot({ runId, logs: currentLogs, mode: nextMode })
+    }
 
     const applyIncoming = (incoming: TaskLog[]) => {
       if (disposed) return
       currentLogs = mergeLogs(currentLogs, incoming, MAX_LOG_ENTRIES)
-      setSnapshot({ runId, logs: currentLogs })
+      setSnapshot({ runId, logs: currentLogs, mode })
     }
 
     const stopStream = () => {
@@ -59,23 +97,23 @@ export function useRunLogs(runId: string | undefined): TaskLog[] {
       poller = null
     }
 
-    const stopAll = () => {
-      mode = 'none'
+    const stopAll = (nextMode: RunLogMode = 'none') => {
       stopStream()
       stopPoll()
+      publish(nextMode)
     }
 
     const startPoll = () => {
       if (disposed) return
       stopStream()
       stopPoll()
-      mode = 'poll'
+      publish('poll')
       const activePoller = new IncrementalLogPoller({
         fetchLogs: (afterSeq) => tasksApi.listRunLogs(runId, afterSeq, LOG_BATCH_LIMIT),
         onUpdate: (next) => {
           if (disposed) return
           currentLogs = next
-          setSnapshot({ runId, logs: next })
+          setSnapshot({ runId, logs: next, mode: 'poll' })
         },
         isHidden: () => document.hidden,
         maxEntries: MAX_LOG_ENTRIES,
@@ -92,8 +130,9 @@ export function useRunLogs(runId: string | undefined): TaskLog[] {
     }
 
     const connectStream = async () => {
-      if (disposed || mode !== 'stream') return
+      if (disposed || (mode !== 'connecting' && mode !== 'stream')) return
       stopPoll()
+      publish('connecting')
       const activeController = new AbortController()
       controller = activeController
       const token = useAuthStore.getState().accessToken
@@ -102,14 +141,23 @@ export function useRunLogs(runId: string | undefined): TaskLog[] {
         afterSeq: latestLogSeq(currentLogs),
         token,
         signal: activeController.signal,
+        onOpen: () => {
+          if (!disposed && !activeController.signal.aborted && mode === 'connecting') {
+            reconnectAttempts = 0
+            publish('stream')
+          }
+        },
         onLogs: applyIncoming,
       })
       if (controller === activeController) controller = null
-      if (disposed || activeController.signal.aborted || mode !== 'stream') return
+      if (disposed || activeController.signal.aborted || (mode !== 'connecting' && mode !== 'stream')) {
+        return
+      }
       if (reason === 'fallback') {
         startPoll()
         return
       }
+      publish('connecting')
       reconnectAttempts += 1
       const delay = Math.min(
         STREAM_RECONNECT_BASE_MS * Math.min(reconnectAttempts, 5),
@@ -123,15 +171,20 @@ export function useRunLogs(runId: string | undefined): TaskLog[] {
 
     const start = () => {
       if (disposed) return
-      stopAll()
-      mode = 'stream'
+      stopStream()
+      stopPoll()
       reconnectAttempts = 0
-      if (!document.hidden) void connectStream()
+      if (document.hidden) {
+        publish('hidden')
+        return
+      }
+      publish('connecting')
+      void connectStream()
     }
 
     const onVisibilityChange = () => {
       if (document.hidden) {
-        stopAll()
+        stopAll('hidden')
       } else {
         start()
       }
@@ -143,9 +196,13 @@ export function useRunLogs(runId: string | undefined): TaskLog[] {
     return () => {
       disposed = true
       document.removeEventListener('visibilitychange', onVisibilityChange)
-      stopAll()
+      stopStream()
+      stopPoll()
     }
   }, [runId])
 
-  return snapshot.runId === runId ? snapshot.logs : []
+  if (!runId || snapshot.runId !== runId) {
+    return { logs: [], mode: runId ? 'connecting' : 'none' }
+  }
+  return { logs: snapshot.logs, mode: snapshot.mode }
 }

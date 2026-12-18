@@ -114,6 +114,8 @@ export interface StreamRunLogsParams {
   token: string | null
   signal: AbortSignal
   onLogs: (logs: TaskLog[]) => void
+  /** SSE 200 text/event-stream 连接建立后触发，供 UI 从连接中切换为实时 SSE。 */
+  onOpen?: () => void
   /** 测试注入；默认使用全局 fetch。 */
   fetchImpl?: typeof fetch
 }
@@ -126,7 +128,7 @@ export interface StreamRunLogsParams {
  * - fallback：接口不可用/非 SSE/网络失败（调用方降级为 2 秒轮询）。
  */
 export async function streamRunLogs(params: StreamRunLogsParams): Promise<StreamEndReason> {
-  const { runId, afterSeq, token, signal, onLogs } = params
+  const { runId, afterSeq, token, signal, onLogs, onOpen } = params
   const fetchImpl = params.fetchImpl ?? fetch
   const headers: Record<string, string> = { Accept: 'text/event-stream' }
   if (token) headers.Authorization = `Bearer ${token}`
@@ -147,6 +149,8 @@ export async function streamRunLogs(params: StreamRunLogsParams): Promise<Stream
   if (!response.ok || !response.body) return 'fallback'
   const contentType = response.headers.get('content-type') ?? ''
   if (!contentType.toLowerCase().includes('text/event-stream')) return 'fallback'
+
+  onOpen?.()
 
   const reader = response.body.getReader()
   const decoder = new TextDecoder()

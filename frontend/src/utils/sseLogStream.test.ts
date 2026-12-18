@@ -64,16 +64,19 @@ describe('streamRunLogs', () => {
       ),
     )
     const received: TaskLog[] = []
+    const onOpen = vi.fn()
     const controller = new AbortController()
     const reason = await streamRunLogs({
       runId: 'run-1',
       afterSeq: 1,
       token: 'access-token-1',
       signal: controller.signal,
+      onOpen,
       onLogs: (logs) => received.push(...logs),
       fetchImpl: mockFetch as unknown as typeof fetch,
     })
     expect(reason).toBe('closed')
+    expect(onOpen).toHaveBeenCalledTimes(1)
     expect(received.map((l) => l.seq)).toEqual([2, 3])
     expect(received[1].message).toBe('line-3')
     const [url, init] = mockFetch.mock.calls[0] as unknown as [string, RequestInit]
