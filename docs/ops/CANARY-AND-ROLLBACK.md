@@ -1,12 +1,15 @@
 # 灰度切换与回滚手册（Phase 6 P6-4）
 
-> 目标：在保留旧仓库/旧后端**只读回滚窗口**的前提下，按小流量逐步把用户与定时任务切换到 `xyzw-helper-v2`，任何关键指标越界时可在分钟级切回旧链路。
+> 目标：在保留旧仓库/旧后端**只读回滚窗口**的前提下，按小流量逐步把用户与定时任务切换到 `xyzw-helper-v2`，任何关键指标越界时可在分钟级切回旧链路。Phase 8 的 P8-1/P8-3 准入项是待实施契约，见 `docs/09-PHASE8-PRODUCTION-HARDENING-PLAN.md`。
 
 ## 1. 切换前准入检查（全部满足方可放量）
 
 - [x] **G5 通过**：`game-protocol` 黄金对拍、双 Worker `SKIP LOCKED`、租约回收、SSE 重连与降级轮询均有自动化证据（`docs/api/G5-VERIFICATION.md`）。
 - [x] **T9 真实后端联调通过**：对真实后端完成 `preview → confirm → reveal 抽样对拍 → 对账`，对账不变量成立且 `secretScan.leaks = 0`。
 - [x] **容器栈与备份恢复演练通过**：`compose.yaml` 6 容器 healthy、Nginx 屏蔽文档返回 404、SSE 无缓冲实时推送、实测恢复 RTO = `16.49s`（远低于 4h 基线）。
+- [x] **G7 已通过（`97e7421`）**：真实游戏 WSS 会话、`role_sync` / `hang_up_claim` 真机首测与零凭据泄露核验通过（`docs/api/G7-VERIFICATION.md`）；其余 17 类动作须按 Phase 8 分批完成真机记录。
+- [ ] **P8-1（上线阻断，待实施）**：Cron 显式 `Asia/Shanghai`、生产 `XYZW_GAME_*` 透传、跨 Worker 同账号 Redis 互斥锁、`200760` 写回 `EXPIRED` 与微信扫码原地续期均通过测试。
+- [ ] **P8-3（上线阻断，待实施）**：Prometheus 指标与脱敏 Webhook 可观测、历史 Run/Audit 保留清理与 Dashboard `UNKNOWN`/`EXPIRED` 提醒通过验证。
 - [ ] **生产上线前人工项**：
   1. 目标主机完成 `.env` 随机密钥注入与 HTTPS 证书挂载（`XYZW_COOKIE_SECURE=true`）；
   2. 完成旧系统全量只读备份快照；
@@ -38,6 +41,9 @@
 | 任务队列积压 | `SELECT count(*) FROM scheduled_task_runs WHERE status = 'PENDING';` | > 50 | **> 100 且持续 10 分钟不下降** |
 | Worker 租约超时回收 | `SELECT count(*) FROM scheduled_task_runs WHERE status = 'TIMEOUT' AND finished_at > now() - interval '15 minutes';` | > 3 / 15m | **> 10 / 15m 或连续 3 次同任务超时** |
 | 凭据解密 / 审计异常 | `api`/`worker` 容器日志 `ERROR` 级别告警 | 任意 `TokenCipher` 解密失败 | **出现密文解密失败或凭据泄露风险（立即止血）** |
+| 任务队列/Worker 会话 | 内网 Prometheus：`xyzw_task_queue_pending`、`xyzw_game_sessions_active`；应用指标由 `api`/`worker` 内网 `/actuator/prometheus` 提供 | 队列持续 > 50 或活跃会话异常升高 | **PENDING > 100 持续 10 分钟不下降**；结合 Worker 日志判断是否停止 worker |
+| 游戏命令异常 / UNKNOWN | 内网 Prometheus：`xyzw_game_command_errors_total`、`xyzw_game_command_duration_seconds`、`xyzw_task_step_unknown_total`；对照 Webhook 事件 `TASK_RUN_FAILED`/`STEP_UNKNOWN` | 出现任一非零 `UNKNOWN` 或错误码突增 | **连续 `UNKNOWN`、同账号反复 200760 或凭据失效扩散：立即停止放量并回滚** |
+| Refresh 重放 / Token 过期 | Prometheus `xyzw_refresh_replay_total`；Webhook/审计 `TOKEN_EXPIRED`、`AUTH_REFRESH_REPLAY`（脱敏事件） | 任意重放告警或批量 Token 过期 | **批量 Refresh 误杀或凭据泄露风险：立即止血并回滚** |
 
 ## 5. 标准回滚步骤（RTO 目标 ≤ 10 分钟）
 

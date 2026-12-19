@@ -1,6 +1,6 @@
 # 生产容器化部署、备份与恢复手册（Phase 6）
 
-> 适用范围：`xyzw-helper-v2` 容器化生产栈（`compose.yaml` + `docker/nginx/*` + `scripts/ops/*`）。  
+> 适用范围：`xyzw-helper-v2` 容器化生产栈（`compose.yaml` + `docker/nginx/*` + `scripts/ops/*`）。Phase 8 新增的参数、指标与保留治理均为待实施目标，见 `docs/09-PHASE8-PRODUCTION-HARDENING-PLAN.md`。
 > 所有命令均基于 2026-12-18 实际演练验证，严禁将包含真实密钥的 `.env` 或 `backups/` 提交到仓库。
 
 ## 1. 拓扑与端口隔离
@@ -32,6 +32,25 @@ docker compose -f compose.yaml --env-file .env config --quiet
 ```
 
 > **TLS 要求**：对外上线须启用 HTTPS（参考 `docker/nginx/tls.conf.example` 或前置 TLS 网关）并保持 `XYZW_COOKIE_SECURE=true`、`XYZW_TRUST_FORWARDED_FOR=true`、`XYZW_API_DOCS_ENABLED=false`。
+
+### 2.1.1 Phase 8 生产环境变量补充（待实施契约）
+
+Phase 8 的 P8-1 目标是在 `compose.yaml` 的 `worker.environment` 与 `.env.example` 显式透传以下变量，避免生产容器默认 UTC 造成 Cron 相差 8 小时，并让游戏连接/节流参数无需重打镜像即可调整：
+
+```powershell
+XYZW_WORKER_CRON_ZONE=Asia/Shanghai
+XYZW_GAME_WS_BASE_URL=wss://xxz-xyzw.hortorgames.com/agent
+XYZW_GAME_ALLOWED_WS_HOSTS=xxz-xyzw.hortorgames.com
+XYZW_GAME_MAX_SESSIONS=2
+XYZW_GAME_COMMAND_DELAY=500ms
+```
+
+说明：
+
+- 当前 `compose.yaml` worker 尚未透传这些键；P8-1 落盘后必须重新执行 `docker compose -f compose.yaml --env-file .env config --quiet`。
+- `XYZW_WORKER_CRON_ZONE=Asia/Shanghai` 是业务挂钟；不要只设置容器 `TZ` 或依赖主机时区。容器默认 UTC 下，`0 0 8 * * *` 原本会在 16:00（中国标准时间）触发；显式配置后按 08:00 触发。
+- `XYZW_GAME_ALLOWED_WS_HOSTS` 是逗号分隔的受控主机白名单；禁止配置 `*`、临时私网主机或由业务请求动态覆盖。
+- 多 Worker 副本前还必须完成 P8-1.3 的 Redis 同账号锁与可观测性准备；在此之前保持 `XYZW_WORKER_REPLICAS=1`。
 
 ### 2.2 构建并启动
 
@@ -103,3 +122,51 @@ pwsh -NoProfile -File .\scripts\ops\restore-postgres.ps1 `
 | 恢复后业务校验 | 数据与密文可用 | 登录、`ROLE_ADMIN`、2 Token、2 计划、2 存储键、`reveal` AES-256-GCM 解密 100% 匹配 |
 | 容器重建持久卷验证（`down` 无 `-v` → `up -d --wait`） | 卷数据零丢失 | `34.05 s`，全部表行数与重启前完全一致 |
 | 计划 RPO（按每日定时任务执行 `backup-postgres.ps1`） | ≤ 24 h | ≤ 24 h（可按业务量加密至每 6 h） |
+
+---
+
+## 4. Phase 8 运维补充：历史保留与内网监控（待实施契约）
+
+> 本节是 P8-3 的实施与验收清单，不代表基线 `97e7421` 已具备这些功能。Nginx 对 `/actuator(/.*)?` 的 404 屏蔽必须保持，监控端点只能从内部网络或受控端口转发访问。
+
+### 4.1 历史数据保留清理
+
+目标默认保留：终态 `scheduled_task_runs` 及其级联 `task_run_steps`/`task_logs` 30 天，`audit_logs` 180 天；`PENDING/RUNNING` 或未完成记录永不删除。环境变量目标：
+
+```powershell
+XYZW_RETENTION_ENABLED=false
+XYZW_RETENTION_RUN_DAYS=30
+XYZW_RETENTION_AUDIT_DAYS=180
+XYZW_RETENTION_BATCH_SIZE=1000
+XYZW_RETENTION_PAUSE_MS=100
+```
+
+清理必须在 Worker 中以批次执行，并由单个 leader/advisory lock 防重；生产大表先评估并发索引，避免长锁。分批策略与 SQL 示例见 `docs/09-PHASE8-PRODUCTION-HARDENING-PLAN.md` §4.3。验收时核对 Run 级联删除数量、审计保留边界、其他用户数据未受影响及 dry-run 记录。
+
+### 4.2 内网 Prometheus 抓取
+
+P8-3 目标接入 `micrometer-registry-prometheus` 并在内网提供 `GET /actuator/prometheus`；推荐监控栈仅在 `xyzw-internal` 网络中抓取：
+
+```yaml
+scrape_configs:
+  - job_name: xyzw-api
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["api:8080"]
+  - job_name: xyzw-worker
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["worker:8080"]
+```
+
+- 不要通过 Nginx 暴露 `/actuator`；现状 `docker/nginx/default.conf` 明确返回 404。
+- 6 个核心指标、Tag 约束与禁止高基数/敏感字段见 `docs/09-PHASE8-PRODUCTION-HARDENING-PLAN.md` §4.1。
+- Webhook 告警与 Prometheus Alertmanager 可并存；运维配置中不得打印 Webhook URL query、Token、`tokenId` 明文或账号敏感信息。
+
+### 4.3 P8 上线前核对
+
+1. `.env` 包含 P8-1 的 `XYZW_GAME_*` 与 `XYZW_WORKER_CRON_ZONE`，运行 `docker compose -f compose.yaml --env-file .env config --quiet` 通过。
+2. `worker` 在目标时区生成的下一次 Run 时间与 UI 预览一致；`XYZW_WORKER_REPLICAS > 1` 前已通过同账号分布式锁测试。
+3. 内网 Prometheus 可抓取健康与 6 个核心指标；外网 `/actuator` 仍为 404；无高基数或敏感 Tag。
+4. 保留清理以 `XYZW_RETENTION_ENABLED=false` 安全部署后，按批开启并观察锁等待、删除数量与备份。
+5. Webhook、Token 过期续期与 G8 记录完成前，不得把流量扩大到 Stage 1 以上。

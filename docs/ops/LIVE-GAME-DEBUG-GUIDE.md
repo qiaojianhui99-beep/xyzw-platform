@@ -1,12 +1,12 @@
-# 本地真机联调手册：带 Worker 启动、微信扫码、`role_sync` 与 `hang_up_claim` 首测
+# 本地真机联调手册：带 Worker 启动、微信扫码、首测与剩余动作分批放开
 
 | 项目 | 内容 |
 |---|---|
 | 文档性质 | 本地 / 受控测试环境连接真实游戏服的操作手册 |
-| 编写日期 | 2026-12-18 |
-| 编写基线 | `10b8d99`（Phase 7 第一批已落地；第二批接口与动作以 `docs/08-PHASE7-GAME-EXECUTOR-PLAN.md` 为目标契约） |
+| 编写日期 | 2026-12-18（2026-12-19 更新基线） |
+| 编写基线 | `97e7421`（Phase 0～7 / G0～G7 已通过，验收见 `docs/api/G7-VERIFICATION.md`；Phase 8 计划见 `docs/09-PHASE8-PRODUCTION-HARDENING-PLAN.md`） |
 | 主要读者 | 后端开发、测试联调者、项目维护者 |
-| 前置文档 | `docs/07-NEXT-STEPS.md`、`docs/08-PHASE7-GAME-EXECUTOR-PLAN.md`、`README.md` |
+| 前置文档 | `docs/07-NEXT-STEPS.md`、`docs/08-PHASE7-GAME-EXECUTOR-PLAN.md`、`docs/09-PHASE8-PRODUCTION-HARDENING-PLAN.md`、`README.md` |
 | 安全范围 | 只读/自测用途；仅使用隔离测试号；不部署上线、不切生产流量 |
 
 > **安全警示：** 本手册只用于本地或受控测试环境连接真实游戏服。不要对生产大号执行写操作；不要手工输入、粘贴、导入或打印 Token；不要把 `.env`、日志、数据库导出或任何凭据提交到仓库。游戏 Token 唯一合法入口是微信扫码登录。
@@ -133,7 +133,7 @@ pnpm dev
 1. 在 `http://localhost:5173/login` 使用本地管理员登录。
 2. 进入左侧「Token 保险箱」（路径 `/tokens`）。
 3. 点击「微信扫码添加账号」。
-4. 用**测试微信**扫描二维码，并在手机端确认登录；二维码约 120 秒有效，过期时点击「刷新二维码」。
+4. 用**测试微信**扫描二维码，并在手机端确认登录；二维码创建后约 180 秒有效；进入 `SCANNED` 后至少保留 60 秒，过期时点击「刷新二维码」。
 5. 扫码成功后，后端会解析微信下的区服角色并在弹窗中列出；只勾选测试角色，点击「确认加密入库（已选 N 个）」。
 6. 入库后回到 Token 列表，确认：
    - 账号状态为活跃；
@@ -241,7 +241,7 @@ Run finished: SUCCEEDED
 4. 补加钟后再次读取 `role_getroleinfo`，能看到 `补加钟后服务器确认槽位 ...`；
 5. 没有完整凭据或 `?p=` 进入日志。
 
-若只看到 `领取挂机奖励 - 成功` 而没有槽位日志，检查 `fillHelpSlots` 是否被高级 JSON 覆盖成 `false`，以及历史 Run 是否因同一账号并发锁被拒绝。
+若只看到 `领取挂机奖励 - 成功` 而没有槽位日志，检查 `fillHelpSlots` 是否被高级 JSON 覆盖成 `false`，以及是否有其他 Run 正占用该账号的会话槽位。
 
 ---
 
@@ -249,12 +249,147 @@ Run finished: SUCCEEDED
 
 ### 6.1 先小范围试跑 `daily_routine`
 
+> 其余 17 类动作的逐批顺序与低风险参数见 §6.1.1。Phase 8 的 P8-1 未完成前保持单 Worker，不在生产流量上执行这些真实写操作。
+
 建议不要在第一天直接打开所有开关。先创建 `daily_routine` 模板，把高风险写操作关闭，仅启用一个低副作用动作（例如 `share: true`），确认服务端快照、错误码与日志符合预期，再逐项开启。至少保持以下原则：
 
 - `arenaEnable` / `bossTimes` 先设为 `false` / `0`，确认基础任务后再打开；
 - `openBox`、`blackMarket`、`claimBottle` 等会消耗资源的动作单独验收；
 - 任何一次 Run 出现步骤 `UNKNOWN` 后，先在游戏内手动核对状态，再决定下一次计划，不直接重复提交同一模板；
 - 观察 `task_claimdailypoint` 只在服务端 `dailyTask.complete` 表示已完成待领时发送；`task_claimdailyreward` 只对达到阈值且未领的宝箱发送。
+
+### 6.1.1 分批放开其余 17 类动作与字段漂移核对
+
+本节对应的代码与预设已在基线 `97e7421` 存在，但 G7 真机只跑过 `role_sync` 与 `hang_up_claim`；其余 17 类必须按以下 4 批在隔离测试小号上逐批放开。每批开始前确认 `XYZW_WORKER_REPLICAS=1`、Token 状态 ACTIVE；每批结束执行 §6.3 两条 SQL 与日志扫描，结果必须为 0。出现 `UNKNOWN` 立即停止，不在游戏内确认前重跑。
+
+| 批次 | 风险 | 动作（共 17 类） | 通过标准 |
+|---|---|---|---|
+| B1 | 低副作用只读 | `daily_routine`（所有写开关关闭） | 读取官方配置与 `role_getroleinfo`，无写命令，字段可解释 |
+| B2 | 基础日常与领奖 | `game_sign_in`、`club_sign_in`、`claim_mail`、`collection_free`、`legacy_claim`、`bottle_claim`、`daily_routine` 基础子集 | 各动作成功或合法幂等跳过；服务端状态一致 |
+| B3 | 阵容与战斗 | `climb_tower`、`climb_weird_tower`、`boss_tower`、`camp_challenge`、`daily_routine` 竞技场/BOSS 子集 | 阵容恢复、次数/层数一致、字段无漂移 |
+| B4 | 消耗型批量 | `open_box`、`black_market`、`batch_fish`、`batch_recruit`、`black_market_sync`、`redeem_codes`、`daily_routine` 消耗子集 | 小额度成功或合法停止，库存/货币/回读一致 |
+
+**B1 只读 `daily_routine` 模板：**
+
+```json
+{
+  "share": false,
+  "friendGold": false,
+  "buyGold": false,
+  "buyGoldTimes": 1,
+  "freeRecruit": false,
+  "claimHangUp": false,
+  "claimReward": false,
+  "fillHelpSlots": false,
+  "claimBottle": false,
+  "openBox": false,
+  "blackMarket": false,
+  "claimCollection": false,
+  "clubSignIn": false,
+  "claimMail": false,
+  "arenaEnable": false,
+  "arenaFormation": 1,
+  "arenaMaxBattles": 0,
+  "bossTimes": 0,
+  "bossFormation": 1,
+  "dailyBossTimes": 0,
+  "claimDailyTaskPoints": false,
+  "claimDailyPointRewards": false,
+  "claimWeeklyPointRewards": false
+}
+```
+
+预期日志包含 `官方任务配置就绪 version=... tasks=...` 与 `服务端日常状态 dailyTime=... tasks=... pending=... claimable=... claimed=...`。不得出现商店、领奖、战斗或分享写命令。
+
+**B2 基础动作：**
+
+- `game_sign_in`、`club_sign_in`、`claim_mail`、`collection_free`、`legacy_claim`、`bottle_claim` 先用 `config = {}` 各跑一次；已签到/无奖励/未入团属于合法幂等跳过。
+- `daily_routine` 基础子集可从 B1 JSON 只打开：`share:true`、`claimHangUp:true`、`claimReward:true`、`claimBottle:true`、`claimCollection:true`、`clubSignIn:true`、`claimMail:true`、`claimDailyTaskPoints:true`、`claimDailyPointRewards:true`；保持 `arenaEnable:false`、`bossTimes:0`、`dailyBossTimes:0`、`openBox:false`、`blackMarket:false`、`buyGold:false`、`freeRecruit:false`。
+
+**B3 战斗小额度模板（每个代码块可独立复制为对应预设的 config）：**
+
+`climb_tower`：
+
+```json
+{"formationId":1,"maxClimb":2,"autoClaimRewards":true}
+```
+
+`climb_weird_tower`（先关闭免费能量、合成与任务）：
+
+```json
+{"formationId":1,"maxClimb":2,"claimFreeEnergy":false,"mergeItems":false,"maxMergeRounds":1,"autoClaimTasks":false}
+```
+
+`boss_tower`：
+
+```json
+{"towerRange":"auto","bossCount":1,"boxCount":1}
+```
+
+`camp_challenge`：
+
+```json
+{"formationId":1,"maxChallenges":1,"claimTasks":false}
+```
+
+`daily_routine` 战斗子集在 B2 基础上设置 `arenaEnable:true`、`arenaMaxBattles:1`、`bossTimes:1`、`dailyBossTimes:1`；竞技场仅在会话 `serverTime()` 的 UTC+8 `[06:00, 22:00)` 内执行，窗口外应跳过。战斗结束核对日志中的恢复阵容与 `presetteam_getinfo` 一致。
+
+**B4 消耗型小额度模板（每个代码块可独立复制为对应预设的 config）：**
+
+`open_box`：
+
+```json
+{"itemId":2001,"number":1}
+```
+
+`batch_fish`：
+
+```json
+{"fishType":1,"count":1,"claimExchange":false}
+```
+
+`batch_recruit`：
+
+```json
+{"recruitType":1,"count":1}
+```
+
+`black_market_sync`（只同步一项测试目标，写后必须回读相等）：
+
+```json
+{"purchaseItemList":[{"itemId":2002,"discount":10}]}
+```
+
+`redeem_codes`（仅使用真实测试码时执行；不得把真实码提交到仓库）：
+
+```json
+{"codes":["TEST-ONLY"],"platformType":"h5"}
+```
+
+`black_market`：
+
+```json
+{}
+```
+
+`redeem_codes` 日志只能出现脱敏后的码摘要；如果离线没有真实测试码，保留为「待有测试码验证」，不要用生产码替代。`black_market` 会按当前游戏内采购清单执行，先用低价值测试号核对库存/货币变化；`black_market_sync` 若目标与服务器清单相同应跳过下发。
+
+**真实服字段核对记录表：**
+
+| 响应/字段 | 要核对什么 | 实测（只填脱敏结论） | 缺失/漂移处置 |
+|---|---|---|---|
+| `role_getroleinfo.role.dailyTask.dailyTime` | 正数秒级时间；与 `serverTime()` 关系 | 待填 | 缺失/非正数：停止日常补差 |
+| `role.dailyTask.complete` | 键为 `completeCondition`，值为整数/`-1` | 待填 | 结构异常：停止写操作并记录 |
+| `role.dailyTask.dailyPoint` / `dailyReward` | 点数与已领映射 | 待填 | 与官方配置不符：停止领奖 |
+| `role.hangUp` | `checkTime`、`helpFriend` 与槽位 | 待填 | 缺失：跳过加钟 |
+| `role.statistics` / `statisticsTime` | 当日计数与重置时间 | 待填 | 缺失：相关动作失败 |
+| `presetteam_getinfo` | BFS 归一化后的 `useTeamId` | 待填 | 无法解析：跳过战斗并尝试恢复 |
+| `evotower_getinfo` | 能量、`towerId`、章节奖励、`taskClaimMap` | 待填 | 任务映射缺失：跳过任务领奖 |
+| `club_getinfo.siege` | `taskProgress`、`taskClaimedMap` → 可领 `confId` | 待填 | 缺字段：当前实现警告并跳过领奖；记录后修实现/文档 |
+| `bosstower_getinfo` | 当前 `towerId` 与允许层范围 | 待填 | 范围异常：停止 |
+| `store_getpurchase` | `purchaseItemList` 的 itemId/折扣/排序回读 | 待填 | 回读不一致：Run 失败且不重写 |
+
+记录时只填写字段名、类型是否匹配与影响，不把完整响应、账号凭据、URL query、`combUser` 或兑换码原文写入日志、Run 评论或提交文件。每批结束重新执行 §6.3；发现任何敏感命中立即停止测试。
 
 ### 6.2 取消与中断
 
@@ -330,7 +465,7 @@ cd ..
 | `12200020` 怪异塔章节奖励未领 | `evoTower.towerId` 已过章节但 `rewardTowerId` 未追上 | 先 `evotower_claimreward` 补领到当前章节，再重读 `evotower_getinfo`；补领失败则停止 |
 | 日志显示 `Step ... UNKNOWN; not retrying` | 命令已写入 WebSocket 后超时/断连，结果不确定 | 不再点触发重试；游戏内人工核对（或等待下一轮服务端快照）；把该 Run 作为人工核查记录 |
 | 黑市清单回读不一致 | `store_setpurchase` 未生效，或配置去重/折扣规范化不一致 | 检查 `store_getpurchase` 返回与目标 `purchaseItemList` 的排序、`itemId`、`discount`；同步动作只允许一次写入后回读校验，不自动重写 |
-| Token 保险箱提示扫码过期 | 二维码 120 秒有效且标签页隐藏时暂停轮询 | 回到弹窗点击「刷新二维码」或重新打开弹窗；不要手工输入 Token |
+| Token 保险箱提示扫码过期 | 二维码创建后 180 秒有效（扫码后保底 60 秒），且标签页隐藏时暂停轮询 | 回到弹窗点击「刷新二维码」或重新打开弹窗；不要手工输入 Token |
 | `401/403` 或 SSE 无日志 | 登录态/权限/代理问题 | 重新登录；确认 Vite `/api` 代理指向 `localhost:8080`；看 Network 与后端 `local-backend.log`，不要把 Access Token 放进 URL |
 | `UNKNOWN` 后想“再跑一次” | 误把写命令当作可重试 | 禁止自动重试；先确认游戏内真实状态，再由用户决定新 Run |
 
