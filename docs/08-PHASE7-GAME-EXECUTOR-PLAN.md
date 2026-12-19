@@ -2,18 +2,18 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档性质 | Phase 7 专项实施计划与目标契约（P7-2A、P7-2B、P7-2C 已实现；P7-2D 真机联调待实施；不替代 G7 验收记录） |
-| 文档版本 | v1.3（P7-2A、P7-2B、P7-2C 已落地，P7-2D 真机联调与 G7 验收待执行） |
-| 编写日期 | 2026-12-18 |
-| 编写基线 | `10b8d99`（分支 `kettu/xyzwhelperv2-phase-7`，基于 `main` `0c51d55`；Phase 0～6 / G0～G6 已通过） |
+| 文档性质 | Phase 7 专项实施计划与契约（P7-2A/2B/2C/2D 全部落地；G7 已通过，验收见 `docs/api/G7-VERIFICATION.md`） |
+| 文档版本 | v1.4（Phase 7 第二批全部落地并通过 G7 验收） |
+| 编写日期 | 2026-12-18（2026-12-19 更新 G7 验收状态） |
+| 编写基线 | `10b8d99`（分支 `feat/phase7-game-session`，基于 `main` `0c51d55`；Phase 0～7 / G0～G7 已通过） |
 | 主要读者 | 后端开发、前端开发、AI 协作会话、测试联调者、项目评审者 |
 | 硬性红线索引 | 第 1.1 节（微信扫码、凭据零泄露、UNKNOWN 不重发、服务端状态、不擅自推送） |
-| G7 门禁目标 | 第 6.3 节；代码与全量门禁实跑前不生成 `docs/api/G7-VERIFICATION.md` |
+| G7 门禁目标 | 第 6.3 节；验收记录已生成于 `docs/api/G7-VERIFICATION.md` |
 | 使用方法 | 先看第 1～2 节确认边界；实现时按第 3～5 节契约与示例逐项落地；测试与验收按第 6 节执行；安全核对按第 7 节执行 |
-| 边界 | P7-2A 核心日常闭环、P7-2B 9 类批量动作与 P7-2C 前端可视化观测已落地；P7-2D 真实游戏服测试号首测尚未执行；`docs/api/G7-VERIFICATION.md` 只能在真机联调完成并实跑全量门禁后生成 |
+| 边界 | P7-2A/2B/2C/2D 与 G7 验收已全部完成；详见 `docs/api/G7-VERIFICATION.md` §3 |
 | 旧版参考（只读） | `src/utils/dailyTaskRunner.js`、`dailyTaskState.js`、`presetTeamInfo.js`、`src/utils/batch/tasksTower.js`、`tasksItem.js`、`tasksStore.js`、`tasksDungeon.js`、`tasksCampChallenge.js`、`tasksLegacy.js`、`blackMarketConfig.js` |
 
-> **重要：** 第 3 节 P7-2A 核心日常闭环、第 4 节 P7-2B 9 类批量动作与第 5 节 P7-2C 前端可视化观测（5.1/5.2；5.3 Token 探活按可选未增 REST 契约）已落地并通过自动化与浏览器核验；G7 仍需完成真实游戏服测试号首测（`role_sync` 与 `hang_up_claim`），未实测前不生成 `docs/api/G7-VERIFICATION.md`。
+> **状态说明（2026-12-19）：** 第 3 节 P7-2A 核心日常闭环、第 4 节 P7-2B 9 类批量动作、第 5 节 P7-2C 前端可视化观测（5.1/5.2；5.3 Token 探活按可选未增 REST 契约）以及真机首测（微信扫码 + `role_sync` + `hang_up_claim` + 零凭据泄露扫描）已全部完成，G7 验收记录见 `docs/api/G7-VERIFICATION.md`。
 
 ---
 
@@ -24,7 +24,7 @@ Phase 7 分为两批：
 | 批次 | 状态 | 范围 |
 |---|---|---|
 | 第一批（`10b8d99`） | 已落地 | 真实游戏 WebSocket 会话层、凭据解析与 SSRF 白名单、10 类基础预设、通用 `game`/`game_cmd` 单命令、嵌入式 RFC 6455 测试、模板一键预设入口 |
-| 第二批（本文） | P7-2A、P7-2B、P7-2C 已落地；待 P7-2D 真机首测 | 服务端状态驱动的日常闭环、阵容自动切换与恢复、竞技场/军团与每日 BOSS（P7-2A 已完成）；9 类高频批量专项动作（P7-2B 已完成）；模板表单化配置与 Run 日志筛选（P7-2C 已完成）；真机联调与 G7 验证（待执行） |
+| 第二批（本文） | **已完成并通过 G7** | 服务端状态驱动的日常闭环、阵容自动切换与恢复、竞技场/军团与每日 BOSS（P7-2A）；9 类高频批量专项动作（P7-2B）；模板表单化配置与 Run 日志筛选（P7-2C）；微信扫码长轮询加固、真机首测与 G7 验证（P7-2D，`docs/api/G7-VERIFICATION.md`） |
 
 第二批完成后的用户目标：在 Task 模板中选择业务预设即可按服务器真实快照补差；多账号批量执行可观测、可取消、可排障；凭据只经保险箱在 Worker 内存中使用；任何结果不确定的写命令都不会被自动重发。
 

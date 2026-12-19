@@ -13,13 +13,13 @@
 
 ## 0. 执行摘要
 
-当前基线：**Phase 0～6 全部完成，G0～G6 已通过；Phase 7 第一批已落地（`10b8d99`），第二批 P7-2A 核心日常闭环、P7-2B 9 类高频批量动作与 P7-2C 前端可视化与运行观测已实现并通过全量自动化验证，仅剩 P7-2D 真实游戏服测试号首测与 G7 验收。**
+当前基线：**Phase 0～7 全部完成，G0～G7 已通过**（2026-12-19 更新；G7 验收记录见 `docs/api/G7-VERIFICATION.md`）。
 
 执行状态：
 
-1. Phase 0～6 的历史验收记录已归档：G3～G6 分别见 `docs/api/G3-VERIFICATION.md`～`G6-VERIFICATION.md`；T9 真实后端联调与 G1 执行记录均已闭环。
+1. Phase 0～7 的历史验收记录均已归档：G3～G7 分别见 `docs/api/G3-VERIFICATION.md`～`G7-VERIFICATION.md`；T9 真实后端联调与 G1 执行记录均已闭环。
 2. **Phase 7 第一批已完成**：`integration.game` 真实游戏 WSS 会话层（凭据解析/SSRF 白名单、BON/x 收发、分片重组、单调 `ack`、连续 `wireSeq`、心跳、超时 `UNKNOWN`、Worker 进程内信号量与 Run 作用域连接复用）、10 类基础预设动作、前端模板一键预设入口已落盘。
-3. **Phase 7 第二批代码已落地，待真机联调验收**：P7-2A 核心日常闭环、P7-2B 9 类高频批量动作与 P7-2C 前端可视化与观测已全部落地；仅剩 P7-2D 真实游戏服测试号首测与 G7 验收，详见 `docs/08-PHASE7-GAME-EXECUTOR-PLAN.md`。
+3. **Phase 7 第二批已完成并通过 G7**：P7-2A 核心日常闭环、P7-2B 9 类高频批量动作、P7-2C 前端可视化与观测、P7-2D 真实游戏服测试号首测（微信扫码 + `role_sync` + `hang_up_claim` 含 4/4 满槽幂等 + 零凭据泄露核验）均已完成，证据见 `docs/api/G7-VERIFICATION.md`。
 4. 本地真机联调步骤见 `docs/ops/LIVE-GAME-DEBUG-GUIDE.md`；首次只跑 `role_sync` 与 `hang_up_claim`，不要直接对真实服放开完整日常与批量动作。
 5. 未明确要求前不执行 `git push`；GameFrame 兼容岛仍按 `docs/adr/0005-gameframe-island-deferral.md` 条件触发，不阻塞 G7。
 
@@ -35,7 +35,7 @@
 | Phase 5 | Java `game-protocol`、BON 协议、SKIP LOCKED Worker、租约/取消/UNKNOWN、SSE | **G5 通过**：后端 165/165（game-protocol 7 + app 158）、前端 39/39、E2E 15/15；真实 WSS 会话当时未启用 | 完成（历史边界已由 Phase 7 第一批推进） |
 | Phase 6 | 多阶段镜像、`compose.yaml`、Nginx 同源反代、备份恢复、灰度回滚 | **G6 通过**：后端 167/167、前端 39/39、E2E 15/15、迁移 3/3；容器栈 healthy，恢复 RTO `16.49s` | 完成（生产实际流量切换待上线窗口） |
 | Phase 7 第一批 | 真实游戏 WSS 会话层、10 类基础预设、通用 `game`/`game_cmd`、嵌入式 RFC 6455 测试、模板一键预设 | **已落地（`10b8d99`）**：后端 **173/173**、前端单测 **40/40**、E2E **15/15**、迁移工具 **3/3** | 完成 |
-| Phase 7 第二批 | 核心日常闭环、9 类高频批量动作、前端可视化配置与日志筛选、真机联调准备 | P7-2A、P7-2B、P7-2C 已实现并全量通过（后端 228/228、前端单测 49/49、E2E 18/18、迁移 3/3）；**G7 待真机首测后验收** | P7-2A/2B/2C 完成，待 P7-2D 真机首测 |
+| Phase 7 第二批 | 核心日常闭环、9 类高频批量动作、前端可视化配置与日志筛选、微信扫码长轮询加固、真机测试号首测 | **G7 通过**（2026-12-19）：`docs/api/G7-VERIFICATION.md`；后端 **230/230**、前端单测 **49/49**、E2E **18/18**、迁移 **3/3**；真机 `role_sync`/`hang_up_claim` 与零泄露全绿 | 完成 |
 
 > 当前 OpenAPI 为 **38 个 path、65 个 schema**（`docs/api/openapi-v1.json`，OpenAPI 3.1.0）。如果第二批实施 Token 连通性探活等新接口，必须同步重新导出 OpenAPI 并运行 `pnpm generate:api`；未新增接口则不要无意义改写契约。
 
@@ -214,6 +214,6 @@ cd ..
 | P7-2A 核心日常闭环 | 2026-12-18 | 新增 `PresetTeamInfoNormalizer`、`OfficialGameConfig` / `HttpOfficialConfigFetcher` / `OfficialConfigCache`、`DailyRoutineState`、`DailyBossAndArenaSupport`；升级 `GameActionExecutor.daily_routine` 为服务端快照补差，加入阵容切换与单次恢复、积分/日常/周常领奖、竞技场和军团/每日 BOSS | 仅使用会话 `serverTime()` 判定 UTC+8 时间窗；官方配置只缓存不可变定义；写后超时仍为 UNKNOWN 不重发；未执行真机联调 | 后端全量 `197/197`（game-protocol 7 + app 190）；新增纯函数/缓存单测 8 个与嵌入式 WS 场景 16 个，覆盖阵容成功/失败/取消/UNKNOWN/恢复失败、三态补差、领奖、BOSS、非法版本与凭据零泄露 |
 | P7-2B 9 类高频批量动作 | 2026-12-18 | 新增 `BlackMarketSupport`、`RedeemCodeSupport`、`BatchActionSupport`；`GameActionExecutor` 接入 `climb_tower`、`climb_weird_tower`、`batch_fish`、`batch_recruit`、`black_market_sync`、`redeem_codes`、`boss_tower`、`camp_challenge`、`legacy_claim`，同步扩展 `StepPlanner.PRESET_GAME_ACTIONS` 与 `JdkWebSocketGameSession` 响应映射 | 严格按 `docs/08-PHASE7-GAME-EXECUTOR-PLAN.md` 第 4 节实现；写后超时/断连仍为 UNKNOWN 不重发；未执行真机联调 | 后端全量 `228/228`（game-protocol 7 + app 221）；新增纯函数单测 5 个与嵌入式 WS 场景 26 个，覆盖参数约束、10 连拆分、库存刷新、黑市回读、兑换码脱敏、宝库分支、营地目标/领奖与取消/UNKNOWN 路径 |
 | P7-2C 前端可视化与观测 | 2026-12-18 | 补齐全部 19 个游戏预设（分组展示 + 未保存确认）；新增 `templateConfigForm.ts` 与 `TemplateConfigFormPanel.tsx` 实现表单视图/高级 JSON 双向同步（保留未知扩展键、64KB 实时校验禁用保存、`steps`/类型不匹配保留 JSON）；新增 `logFilter.ts` 并在 `useRunLogs.ts`/`RunDetailPage.tsx` 暴露传输模式（`实时 SSE`/`轮询降级（2 秒）`/`连接中`/`已暂停`）与客户端级别/关键词/账号多维筛选（不重连 SSE）；Token 探活按 5.3 节保持可选不改 OpenAPI | Ant Design 6 `AutoComplete` 占位符渲染在 span 而非原生 input，E2E 通过 `combobox` 角色定位；用衍生草稿状态替换 `useEffect` `setState` 清零 lint warning | 前端四件套全绿（0 warnings、单测 11 文件 49/49、build 通过）；Playwright `--repeat-each=3` 6×3=**18/18**；后端全量 `228/228`；迁移工具 3/3；`compose.dev.yaml` 校验通过；Kettu 浏览器登录真实后端核验 `TemplatesPage` 19 预设与表单视图 0 报错 |
-| P7-2D 测试与真机联调准备 | 待实施 | 扩展 `GameSessionAndWorkerIntegrationTest`；按 `docs/ops/LIVE-GAME-DEBUG-GUIDE.md` 使用测试号跑 `role_sync` 与 `hang_up_claim` 核对真实服字段 | — | 待实现后执行；全量门禁全绿后方可生成 `docs/api/G7-VERIFICATION.md` |
-| P7-2 / G7 | 待实施 | 完成 Phase 7 第二批并汇总验收证据 | 不得将未执行门禁写成通过 | 待完成；四段式验收记录落点 `docs/api/G7-VERIFICATION.md` |
+| P7-2D 测试与真机联调首测 | 2026-12-19 | 真实环境联调微信扫码并修复 3 处长轮询缺陷（35s 读超时、408 不删会话、并发 poll 串行化 + `&last=404` 挂起）；使用低战力测试小号实跑 `role_sync` 与两轮 `hang_up_claim`（首轮 0/4→4/4 精准补加钟，次轮 4/4 满槽跳过）；Kettu 浏览器实测 `实时 SSE` 与关键词筛选；执行 §6.3 零凭据泄露扫描 | ① 微信 `/connect/l/qrconnect` 为 ~25s 长轮询，原 15s 超时及 408 误判 EXPIRED 叠加前端并发 poll 曾误删刚 CONFIRMED 会话，已彻底修复并补 2 个回归测试；② 后台运行本地 JAR 时 Windows 锁定 `target/*.jar`，跑 `clean verify` 需先停本地后端进程 | 真机 `role_sync`、`hang_up_claim`（含 4/4 幂等）均 `SUCCEEDED`；`task_logs` / `audit_logs` / `local-backend.log` 敏感匹配全为 `0`；Kettu 浏览器 0 报错 |
+| P7-2 / G7 | 2026-12-19 | 产出 `docs/api/G7-VERIFICATION.md` 并同步更新 `docs/00-README.md`、`docs/08-PHASE7-GAME-EXECUTOR-PLAN.md`、`README.md` 与本附录 | 全量复跑后端 `clean verify`、前端四件套 + 3 轮 E2E、迁移工具与 compose 校验 | **G7 通过**：后端 **230/230**（game-protocol 7 + app 223）、前端单测 **49/49**、E2E **18/18**、迁移 **3/3**、`compose.dev.yaml` 校验通过 |
 | GameFrame 兼容岛（仅触发时） |  | 按 ADR 0005 保持延后 |  |  |
