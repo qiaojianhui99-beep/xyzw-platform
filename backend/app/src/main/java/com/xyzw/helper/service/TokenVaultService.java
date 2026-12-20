@@ -3,6 +3,7 @@ package com.xyzw.helper.service;
 import com.xyzw.helper.common.ErrorCode;
 import com.xyzw.helper.exception.BusinessException;
 import com.xyzw.helper.exception.ThrowUtils;
+import com.xyzw.helper.mapper.GameRoleMapper;
 import com.xyzw.helper.mapper.GameTokenMapper;
 import com.xyzw.helper.mapper.TokenGroupMapper;
 import com.xyzw.helper.mapper.TokenGroupMemberMapper;
@@ -33,6 +34,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -49,6 +51,7 @@ public class TokenVaultService {
 
     public static final String CREDENTIAL_FIELD = "credential";
     private static final String STATUS_ACTIVE = "ACTIVE";
+    private static final String STATUS_EXPIRED = "EXPIRED";
     private static final String STATUS_REVOKED = "REVOKED";
     private static final String UK_TOKEN_USER_FINGERPRINT = "uk_game_tokens_user_fingerprint";
     private static final String UK_TOKEN_GROUPS = "uk_token_groups";
@@ -56,16 +59,19 @@ public class TokenVaultService {
     private final GameTokenMapper tokenMapper;
     private final TokenGroupMapper groupMapper;
     private final TokenGroupMemberMapper memberMapper;
+    private final GameRoleMapper gameRoleMapper;
     private final TokenCipher tokenCipher;
     private final TokenRevealRateLimiter revealRateLimiter;
     private final AuditRecorder auditRecorder;
 
     public TokenVaultService(GameTokenMapper tokenMapper, TokenGroupMapper groupMapper,
-                             TokenGroupMemberMapper memberMapper, TokenCipher tokenCipher,
-                             TokenRevealRateLimiter revealRateLimiter, AuditRecorder auditRecorder) {
+                             TokenGroupMemberMapper memberMapper, GameRoleMapper gameRoleMapper,
+                             TokenCipher tokenCipher, TokenRevealRateLimiter revealRateLimiter,
+                             AuditRecorder auditRecorder) {
         this.tokenMapper = tokenMapper;
         this.groupMapper = groupMapper;
         this.memberMapper = memberMapper;
+        this.gameRoleMapper = gameRoleMapper;
         this.tokenCipher = tokenCipher;
         this.revealRateLimiter = revealRateLimiter;
         this.auditRecorder = auditRecorder;
@@ -134,6 +140,57 @@ public class TokenVaultService {
         }
         auditRecorder.record(userId, "TOKEN_IMPORT", "game_token", null, auditDetail);
         return inserted.stream().map(TokenVaultService::toSummary).toList();
+    }
+
+    /** 扫码续期前置校验：目标 Token 必须属于当前用户、状态 EXPIRED，且绑定角色匹配。 */
+    public void validateRenewalTarget(UUID userId, UUID tokenId, String roleKey, String server) {
+        GameTokenEntity token = tokenMapper.findOwnedMetaById(tokenId, userId);
+        ThrowUtils.throwIf(token == null, ErrorCode.TOKEN_NOT_FOUND);
+        ThrowUtils.throwIf(!STATUS_EXPIRED.equals(token.getStatus()), ErrorCode.TOKEN_RENEWAL_NOT_ALLOWED);
+        boolean roleMatches = gameRoleMapper.findOwnedByTokenId(tokenId, userId).stream()
+                .anyMatch(role -> Objects.equals(roleKey, role.getRoleKey())
+                        && Objects.equals(server, role.getServer()));
+        ThrowUtils.throwIf(!roleMatches, ErrorCode.VALIDATION_FAILED,
+                "续期角色与目标 Token 绑定角色不一致");
+    }
+
+    /** 微信扫码原地续期：条件更新原 Token，保留 ID/分组/计划绑定，并在同一事务内审计。 */
+    @Transactional
+    public TokenSummaryView rotateExpiredCredential(UUID userId, UUID tokenId, String credential,
+                                                    String roleKey, String server) {
+        validateRenewalTarget(userId, tokenId, roleKey, server);
+        GameTokenEntity existing = tokenMapper.findOwnedById(tokenId, userId);
+        ThrowUtils.throwIf(existing == null, ErrorCode.TOKEN_NOT_FOUND);
+        ThrowUtils.throwIf(!STATUS_EXPIRED.equals(existing.getStatus()), ErrorCode.TOKEN_RENEWAL_NOT_ALLOWED);
+
+        String fingerprint = fingerprint(credential);
+        if (!fingerprint.equals(existing.getCredentialFingerprint())) {
+            ThrowUtils.throwIf(tokenMapper.countByUserAndFingerprint(userId, fingerprint) > 0,
+                    ErrorCode.TOKEN_DUPLICATE);
+        }
+        byte[] encrypted = tokenCipher.encrypt(userId, tokenId, CREDENTIAL_FIELD,
+                credential.getBytes(StandardCharsets.UTF_8));
+        String maskedHint = mask(credential);
+        int updated;
+        try {
+            updated = tokenMapper.rotateExpiredCredential(tokenId, userId, encrypted, fingerprint, maskedHint);
+        } catch (DataIntegrityViolationException e) {
+            if (isConstraint(e, UK_TOKEN_USER_FINGERPRINT)) {
+                throw new BusinessException(ErrorCode.TOKEN_DUPLICATE);
+            }
+            throw e;
+        }
+        ThrowUtils.throwIf(updated != 1, ErrorCode.TOKEN_RENEWAL_NOT_ALLOWED);
+
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("source", "wechat_qr");
+        detail.put("previousStatus", STATUS_EXPIRED);
+        detail.put("newStatus", STATUS_ACTIVE);
+        detail.put("roleKey", roleKey);
+        detail.put("server", server);
+        auditRecorder.record(userId, "TOKEN_CREDENTIAL_ROTATED", "game_token", tokenId.toString(), detail);
+        return new TokenSummaryView(tokenId, existing.getPlatform(), existing.getAccountName(),
+                maskedHint, STATUS_ACTIVE, existing.getLastUsedAt());
     }
 
     /** 明文揭示：归属过滤 → 独立限流 → 解密 → 更新 last_used_at → 强制审计（同一事务，审计失败不返回明文）。 */

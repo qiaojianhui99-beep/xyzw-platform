@@ -36,6 +36,9 @@ interface WechatQrModalProps {
   open: boolean
   onClose: () => void
   onImported?: () => void
+  /** 传入已过期 Token ID 时，同一扫码链路进入原地续期模式。 */
+  targetTokenId?: string
+  targetAccountName?: string
 }
 
 function roleKey(role: WechatQrRole): string {
@@ -46,12 +49,17 @@ function roleKey(role: WechatQrRole): string {
 function WechatQrSessionModalContent({
   onClose,
   onImported,
+  targetTokenId,
+  targetAccountName,
 }: {
   onClose: () => void
   onImported?: () => void
+  targetTokenId?: string
+  targetAccountName?: string
 }) {
   const { message } = App.useApp()
   const queryClient = useQueryClient()
+  const isRenewal = Boolean(targetTokenId)
 
   const [attempt, setAttempt] = useState(0)
   const [session, setSession] = useState<WechatQrSession | null>(null)
@@ -148,7 +156,9 @@ function WechatQrSessionModalContent({
         setSession(next)
         if (next.status === 'CONFIRMED') {
           const roles = next.roles ?? []
-          setSelectedKeys(roles.map(roleKey))
+          setSelectedKeys(isRenewal
+            ? (roles.length === 1 ? [roleKey(roles[0])] : [])
+            : roles.map(roleKey))
           stopped = true
           return
         }
@@ -201,7 +211,7 @@ function WechatQrSessionModalContent({
       activeController = null
       document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [sessionId])
+  }, [sessionId, isRenewal])
 
   const roles = useMemo(() => session?.roles ?? [], [session?.roles])
 
@@ -225,20 +235,27 @@ function WechatQrSessionModalContent({
         accountName: formatRoleNameTemplate(nameTemplate, r),
       }))
     if (selections.length === 0) {
-      message.warning('请至少勾选一个角色')
+      message.warning(isRenewal ? '请选择要续期的角色' : '请至少勾选一个角色')
+      return
+    }
+    if (isRenewal && selections.length !== 1) {
+      message.warning('扫码续期必须且只能选择一个角色')
       return
     }
     setConfirming(true)
     try {
-      const imported = await gameTokensApi.confirmWechatQrSession(session.sessionId, { selections })
+      const imported = await gameTokensApi.confirmWechatQrSession(session.sessionId, {
+        selections,
+        ...(targetTokenId ? { targetTokenId } : {}),
+      })
       confirmedSubmittedRef.current = true
       sessionIdRef.current = null
       await queryClient.invalidateQueries({ queryKey: queryKeys.tokens })
-      message.success(`已加密导入 ${imported.length} 个微信账号`)
+      message.success(isRenewal ? '微信扫码续期完成' : `已加密导入 ${imported.length} 个微信账号`)
       onImported?.()
       onClose()
     } catch (error) {
-      message.error(apiErrorMessage(error, '导入角色失败'))
+      message.error(apiErrorMessage(error, isRenewal ? '续期失败' : '导入角色失败'))
     } finally {
       setConfirming(false)
     }
@@ -296,7 +313,7 @@ function WechatQrSessionModalContent({
       title={
         <Space>
           <QrcodeOutlined style={{ color: 'var(--color-accent)' }} />
-          <span>微信扫码添加游戏账号</span>
+          <span>{isRenewal ? '微信扫码续期' : '微信扫码添加游戏账号'}</span>
         </Space>
       }
       open
@@ -314,7 +331,7 @@ function WechatQrSessionModalContent({
               disabled={selectedKeys.length === 0}
               onClick={() => void handleConfirm()}
             >
-              确认加密入库（已选 {selectedKeys.length} 个）
+              {isRenewal ? '确认续期' : `确认加密入库（已选 ${selectedKeys.length} 个）`}
             </Button>
           </Space>
         ) : (
@@ -431,7 +448,9 @@ function WechatQrSessionModalContent({
           )}
 
           <Text type="secondary" style={{ fontSize: 12, textAlign: 'center' }}>
-            扫码确认后，服务端自动拉取该微信下的区服角色并由您勾选入库，凭据全程密文存储、不落浏览器本地。
+            {isRenewal
+              ? '扫码确认后，请选择与原 Token 绑定的同一角色，服务端仅轮换凭据并保留分组与计划绑定，凭据不落浏览器本地。'
+              : '扫码确认后，服务端自动拉取该微信下的区服角色并由您勾选入库，凭据全程密文存储、不落浏览器本地。'}
           </Text>
         </div>
       ) : (
@@ -441,9 +460,12 @@ function WechatQrSessionModalContent({
             showIcon
             icon={<CheckCircleOutlined />}
             title={`扫码成功${session?.nickname ? `（微信：${session.nickname}）` : ''}，共解析到 ${roles.length} 个游戏角色`}
-            description="勾选需要托管的角色后点击“确认加密入库”，服务端将直接换取角色凭据并 AES-256-GCM 加密入库。"
+            description={isRenewal
+              ? `请选择与原 Token${targetAccountName ? `「${targetAccountName}」` : ''}绑定的同一角色，确认后仅轮换凭据并保留分组与计划绑定。`
+              : '勾选需要托管的角色后点击“确认加密入库”，服务端将直接换取角色凭据并 AES-256-GCM 加密入库。'}
           />
 
+          {!isRenewal && (
           <div>
             <Text strong style={{ display: 'block', marginBottom: 6 }}>
               账号命名模板
@@ -458,6 +480,7 @@ function WechatQrSessionModalContent({
               可用变量：{'{name}'} 角色名、{'{index}'} 序号、{'{id}'} 角色ID、{'{server}'} 区服
             </Text>
           </div>
+          )}
 
           <Table<WechatQrRole>
             rowKey={roleKey}
@@ -467,6 +490,7 @@ function WechatQrSessionModalContent({
             pagination={false}
             scroll={{ y: 280 }}
             rowSelection={{
+              type: isRenewal ? 'radio' : 'checkbox',
               selectedRowKeys: selectedKeys,
               onChange: (keys) => setSelectedKeys(keys.map(String)),
             }}
@@ -482,7 +506,20 @@ function WechatQrSessionModalContent({
  * 方案 A 微信扫码获取游戏 Token 弹窗（唯一合法 Token 获取途径）。
  * 浏览器只展示后端转码后的二维码图片与脱敏角色列表，绝不接触 wxCode、combUser 或明文凭据。
  */
-export function WechatQrModal({ open, onClose, onImported }: WechatQrModalProps) {
+export function WechatQrModal({
+  open,
+  onClose,
+  onImported,
+  targetTokenId,
+  targetAccountName,
+}: WechatQrModalProps) {
   if (!open) return null
-  return <WechatQrSessionModalContent onClose={onClose} onImported={onImported} />
+  return (
+    <WechatQrSessionModalContent
+      onClose={onClose}
+      onImported={onImported}
+      targetTokenId={targetTokenId}
+      targetAccountName={targetAccountName}
+    />
+  )
 }

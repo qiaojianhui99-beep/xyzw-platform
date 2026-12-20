@@ -73,6 +73,7 @@ export function TokensPage() {
   const [keyword, setKeyword] = useState('')
   const [selectedGroupId, setSelectedGroupId] = useState<string>('ALL')
   const [qrOpen, setQrOpen] = useState(() => searchParams.get('action') === 'wechat-qr')
+  const [renewToken, setRenewToken] = useState<TokenSummary | null>(null)
   const [groupsOpen, setGroupsOpen] = useState(false)
   const [rolesToken, setRolesToken] = useState<TokenSummary | null>(null)
   const [revealToken, setRevealToken] = useState<TokenSummary | null>(null)
@@ -122,6 +123,13 @@ export function TokensPage() {
 
   const tokens = useMemo(() => tokensQuery.data ?? [], [tokensQuery.data])
   const groups = useMemo(() => groupsQuery.data ?? [], [groupsQuery.data])
+
+  // P8-3.4：从 Dashboard「过期待续期」跳转后，派生首个 EXPIRED Token 并直接打开续期弹窗
+  const autoRenewToken = useMemo(() => {
+    if (searchParams.get('action') !== 'renew-expired') return null
+    return tokens.find((t) => t.status === 'EXPIRED') ?? null
+  }, [searchParams, tokens])
+  const activeRenewToken = renewToken ?? autoRenewToken
 
   const groupsByTokenId = useMemo(() => {
     const map = new Map<string, string[]>()
@@ -212,10 +220,22 @@ export function TokensPage() {
     {
       title: '操作',
       key: 'actions',
-      width: 240,
+      width: 320,
       fixed: 'right',
       render: (_, record) => (
         <Space size={4}>
+          {record.status === 'EXPIRED' && (
+            <Tooltip title="微信扫码续期，保留原 Token、分组与计划绑定">
+              <Button
+                type="text"
+                size="small"
+                icon={<QrcodeOutlined />}
+                onClick={() => setRenewToken(record)}
+              >
+                微信扫码续期
+              </Button>
+            </Tooltip>
+          )}
           <Tooltip title="管理关联角色">
             <Button
               type="text"
@@ -226,24 +246,28 @@ export function TokensPage() {
               角色
             </Button>
           </Tooltip>
-          <Tooltip title="重命名账号">
-            <Button
-              type="text"
-              size="small"
-              aria-label={`编辑 ${record.accountName}`}
-              icon={<EditOutlined />}
-              onClick={() => openEditModal(record)}
-            />
-          </Tooltip>
-          <Tooltip title="受限查看明文（写审计）">
-            <Button
-              type="text"
-              size="small"
-              aria-label={`查看 ${record.accountName} 明文`}
-              icon={<EyeOutlined />}
-              onClick={() => setRevealToken(record)}
-            />
-          </Tooltip>
+          {record.status === 'ACTIVE' && (
+            <>
+              <Tooltip title="重命名账号">
+                <Button
+                  type="text"
+                  size="small"
+                  aria-label={`编辑 ${record.accountName}`}
+                  icon={<EditOutlined />}
+                  onClick={() => openEditModal(record)}
+                />
+              </Tooltip>
+              <Tooltip title="受限查看明文（写审计）">
+                <Button
+                  type="text"
+                  size="small"
+                  aria-label={`查看 ${record.accountName} 明文`}
+                  icon={<EyeOutlined />}
+                  onClick={() => setRevealToken(record)}
+                />
+              </Tooltip>
+            </>
+          )}
           <Popconfirm
             title="确认软删除该账号？"
             description="删除后该账号将从列表、分组与计划目标中隐藏，后续可重新通过微信扫码导入。"
@@ -364,7 +388,20 @@ export function TokensPage() {
         />
       </Card>
 
-      <WechatQrModal open={qrOpen} onClose={() => setQrOpen(false)} />
+      <WechatQrModal
+        open={qrOpen || Boolean(activeRenewToken)}
+        targetTokenId={activeRenewToken?.id}
+        targetAccountName={activeRenewToken?.accountName}
+        onClose={() => {
+          setQrOpen(false)
+          setRenewToken(null)
+          if (searchParams.has('action')) {
+            const next = new URLSearchParams(searchParams)
+            next.delete('action')
+            setSearchParams(next, { replace: true })
+          }
+        }}
+      />
 
       <TokenGroupsDrawer
         open={groupsOpen}

@@ -64,6 +64,24 @@ public interface GameTokenMapper extends BaseMapper<GameTokenEntity> {
                              @Param("credential") byte[] credential, @Param("fingerprint") String fingerprint,
                              @Param("maskedHint") String maskedHint);
 
+    /** 过期写回：仅 ACTIVE → EXPIRED，返回 1 才能写幂等过期审计。 */
+    @Update("""
+            UPDATE game_tokens SET status = 'EXPIRED', updated_at = now()
+            WHERE id = #{id} AND user_id = #{userId} AND status = 'ACTIVE'
+            """)
+    int markExpired(@Param("id") UUID id, @Param("userId") UUID userId);
+
+    /** 原地续期：只更新 EXPIRED 记录的凭据字段，保留 id/分组成员/计划目标绑定。 */
+    @Update("""
+            UPDATE game_tokens
+            SET credential = #{credential}, credential_fingerprint = #{fingerprint},
+                masked_hint = #{maskedHint}, status = 'ACTIVE', updated_at = now()
+            WHERE id = #{id} AND user_id = #{userId} AND status = 'EXPIRED'
+            """)
+    int rotateExpiredCredential(@Param("id") UUID id, @Param("userId") UUID userId,
+                                @Param("credential") byte[] credential, @Param("fingerprint") String fingerprint,
+                                @Param("maskedHint") String maskedHint);
+
     @Update("""
             UPDATE game_tokens SET status = 'REVOKED', updated_at = now()
             WHERE id = #{id} AND user_id = #{userId} AND status <> 'REVOKED'

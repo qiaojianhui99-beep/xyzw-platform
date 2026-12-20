@@ -209,6 +209,14 @@ public class WechatQrService {
             plans.add(new SelectedRolePlan(matched, accountName));
         }
 
+        if (request.targetTokenId() != null) {
+            ThrowUtils.throwIf(plans.size() != 1, ErrorCode.VALIDATION_FAILED,
+                    "扫码续期必须且只能选择一个角色");
+            SelectedRolePlan renewal = plans.get(0);
+            tokenVaultService.validateRenewalTarget(userId, request.targetTokenId(),
+                    renewal.role().roleId(), renewal.role().serverName());
+        }
+
         // 外部 HTTP 换取凭据在数据库事务之外执行，避免长占数据库连接池
         Map<String, Object> combUser = decryptCombUser(userId, sessionId, session.encryptedCombUser());
         List<TokenImportEntry> entries = new ArrayList<>(plans.size());
@@ -222,6 +230,12 @@ public class WechatQrService {
         }
 
         List<TokenSummaryView> imported = transactionTemplate.execute(txStatus -> {
+            if (request.targetTokenId() != null) {
+                SelectedRolePlan renewal = plans.get(0);
+                return List.of(tokenVaultService.rotateExpiredCredential(
+                        userId, request.targetTokenId(), entries.get(0).credential(),
+                        renewal.role().roleId(), renewal.role().serverName()));
+            }
             List<TokenSummaryView> views = tokenVaultService.confirmImportEntries(userId, entries, "wechat_qr");
             for (int i = 0; i < views.size(); i++) {
                 WechatQrRoleView roleInfo = plans.get(i).role();
