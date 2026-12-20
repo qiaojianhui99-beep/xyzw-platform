@@ -1,6 +1,6 @@
 # 生产容器化部署、备份与恢复手册（Phase 6）
 
-> 适用范围：`xyzw-helper-v2` 容器化生产栈（`compose.yaml` + `docker/nginx/*` + `scripts/ops/*`）。Phase 8 新增的参数、指标与保留治理均为待实施目标，见 `docs/09-PHASE8-PRODUCTION-HARDENING-PLAN.md`。
+> 适用范围：`xyzw-helper-v2` 容器化生产栈（`compose.yaml` + `docker/nginx/*` + `scripts/ops/*`）。Phase 8 的 P8-1.2 生产参数透传已实现并完成 Compose config 验证；指标、Webhook 与保留治理仍为待实施目标，见 `docs/09-PHASE8-PRODUCTION-HARDENING-PLAN.md`。
 > 所有命令均基于 2026-12-18 实际演练验证，严禁将包含真实密钥的 `.env` 或 `backups/` 提交到仓库。
 
 ## 1. 拓扑与端口隔离
@@ -33,9 +33,9 @@ docker compose -f compose.yaml --env-file .env config --quiet
 
 > **TLS 要求**：对外上线须启用 HTTPS（参考 `docker/nginx/tls.conf.example` 或前置 TLS 网关）并保持 `XYZW_COOKIE_SECURE=true`、`XYZW_TRUST_FORWARDED_FOR=true`、`XYZW_API_DOCS_ENABLED=false`。
 
-### 2.1.1 Phase 8 生产环境变量补充（待实施契约）
+### 2.1.1 Phase 8 P8-1.2 生产环境变量（已实现）
 
-Phase 8 的 P8-1 目标是在 `compose.yaml` 的 `worker.environment` 与 `.env.example` 显式透传以下变量，避免生产容器默认 UTC 造成 Cron 相差 8 小时，并让游戏连接/节流参数无需重打镜像即可调整：
+P8-1.2 已在 `compose.yaml` 的 `worker.environment`、`.env.example` 与 `application.yml` 显式透传以下变量，避免生产容器默认 UTC 造成 Cron 相差 8 小时，并让游戏连接/节流参数无需重打镜像即可调整：
 
 ```powershell
 XYZW_WORKER_CRON_ZONE=Asia/Shanghai
@@ -47,10 +47,10 @@ XYZW_GAME_COMMAND_DELAY=500ms
 
 说明：
 
-- 当前 `compose.yaml` worker 尚未透传这些键；P8-1 落盘后必须重新执行 `docker compose -f compose.yaml --env-file .env config --quiet`。
+- 修改 `.env` 后必须重新执行 `docker compose -f compose.yaml --env-file .env config --quiet`，再滚动重建 `worker`。
 - `XYZW_WORKER_CRON_ZONE=Asia/Shanghai` 是业务挂钟；不要只设置容器 `TZ` 或依赖主机时区。容器默认 UTC 下，`0 0 8 * * *` 原本会在 16:00（中国标准时间）触发；显式配置后按 08:00 触发。
 - `XYZW_GAME_ALLOWED_WS_HOSTS` 是逗号分隔的受控主机白名单；禁止配置 `*`、临时私网主机或由业务请求动态覆盖。
-- 多 Worker 副本前还必须完成 P8-1.3 的 Redis 同账号锁与可观测性准备；在此之前保持 `XYZW_WORKER_REPLICAS=1`。
+- P8-1.3 的 Redis 同账号锁已实现；正式扩多 Worker 前仍需完成容器集成/可观测性 G8 复跑，在此之前保持 `XYZW_WORKER_REPLICAS=1`。
 
 ### 2.2 构建并启动
 

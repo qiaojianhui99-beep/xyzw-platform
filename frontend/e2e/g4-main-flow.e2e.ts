@@ -8,6 +8,19 @@ const USER = {
 }
 
 const ok = (data: unknown) => ({ code: 'OK', message: '成功', data, requestId: 'e2e' })
+const EMPTY_DASHBOARD = {
+  activeTokens: 0,
+  expiredTokens: 0,
+  revokedTokens: 0,
+  totalTokens: 0,
+  enabledSchedules: 0,
+  totalSchedules: 0,
+  last24Hours: { total: 0, succeeded: 0, failed: 0, timeout: 0, canceled: 0, pendingOrRunning: 0 },
+  last7Days: [],
+  recentRuns: [],
+  unknownSteps: 0,
+  unknownRuns: 0,
+}
 const fail = (code: string, message: string, data: unknown = null) => ({
   code,
   message,
@@ -134,6 +147,11 @@ async function installG4MockBackend(context: BrowserContext) {
         json: ok({ headerName: 'X-XSRF-TOKEN', cookieName: 'XSRF-TOKEN' }),
         headers: { 'set-cookie': 'XSRF-TOKEN=e2e-csrf; Path=/' },
       })
+      return
+    }
+
+    if (path === '/dashboard/overview') {
+      await fulfillOk(EMPTY_DASHBOARD)
       return
     }
 
@@ -546,7 +564,7 @@ test('G4 主流程：登录恢复、微信扫码、任务执行、云同步、�
   await expect.poll(() => state.refreshCalls).toBeGreaterThan(refreshBeforeReload)
   await expect
     .poll(() => state.seen.some((request) =>
-      request.path === '/game-tokens' && request.authorization === 'Bearer recovered-access-token'))
+      request.path === '/dashboard/overview' && request.authorization === 'Bearer recovered-access-token'))
     .toBe(true)
 
   // 刷新后切到深色主题，覆盖 Token / 任务 / 设置 / 审计页的深色渲染

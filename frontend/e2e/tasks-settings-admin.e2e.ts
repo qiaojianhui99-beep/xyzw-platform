@@ -78,6 +78,12 @@ test('任务模板校验/删除冲突、定时计划创建/分组快捷勾选/�
       id: TASK_ID,
       templateId: TPL_ID,
       cron: '0 0 12 * * *',
+      cronZone: 'Asia/Shanghai',
+      nextRunTimes: [
+        '2026-12-17T04:00:00Z',
+        '2026-12-18T04:00:00Z',
+        '2026-12-19T04:00:00Z',
+      ],
       status: 'ENABLED',
       targetTokenIds: [TOKEN_ID],
       createdAt: NOW,
@@ -90,7 +96,7 @@ test('任务模板校验/删除冲突、定时计划创建/分组快捷勾选/�
   const requestLog: string[] = []
   let runStatus = 'RUNNING'
 
-  await context.route('**/api/v1/scheduled-tasks', async (route) => {
+  await context.route(/\/api\/v1\/scheduled-tasks(\?.*)?$/, async (route) => {
     const method = route.request().method()
     if (method === 'GET') {
       await route.fulfill({ json: ok(schedules) })
@@ -106,6 +112,12 @@ test('任务模板校验/删除冲突、定时计划创建/分组快捷勾选/�
       const created = {
         id: 'dddddddd-0000-0000-0000-000000000001',
         ...body,
+        cronZone: 'Asia/Shanghai',
+        nextRunTimes: [
+          '2026-12-17T00:30:00Z',
+          '2026-12-18T00:30:00Z',
+          '2026-12-19T00:30:00Z',
+        ],
         status: 'ENABLED',
         createdAt: NOW,
         updatedAt: NOW,
@@ -155,7 +167,7 @@ test('任务模板校验/删除冲突、定时计划创建/分组快捷勾选/�
     await route.fallback()
   })
 
-  await context.route('**/api/v1/task-templates', async (route) => {
+  await context.route(/\/api\/v1\/task-templates(\?.*)?$/, async (route) => {
     const method = route.request().method()
     if (method === 'GET') {
       await route.fulfill({ json: ok(templates) })
@@ -323,6 +335,8 @@ test('任务模板校验/删除冲突、定时计划创建/分组快捷勾选/�
   // 定时计划：分组快捷勾选 + 创建
   await page.goto('/tasks/schedules')
   await expect(page.getByText('每日签到', { exact: true })).toBeVisible()
+  await expect(page.getByText('时区：Asia/Shanghai').first()).toBeVisible()
+  await expect(page.getByRole('columnheader', { name: '未来 3 次触发' })).toBeVisible()
   await page.getByRole('button', { name: '新建计划' }).click()
   const scheduleDialog = page.locator('.ant-modal')
   const templateSelect = scheduleDialog

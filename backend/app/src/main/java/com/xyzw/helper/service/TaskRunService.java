@@ -71,7 +71,8 @@ public class TaskRunService {
     }
 
     public TaskRunPage listByTask(UUID userId, UUID taskId, int page, int size) {
-        ThrowUtils.throwIf(taskMapper.findOwnedById(taskId, userId) == null,
+        // 已删除（ARCHIVED）计划仍允许查看其保留的历史 Run。
+        ThrowUtils.throwIf(taskMapper.findOwnedByIdIncludingArchived(taskId, userId) == null,
                 ErrorCode.SCHEDULED_TASK_NOT_FOUND);
         long total = runMapper.countByTaskId(taskId);
         long offset = (long) (page - 1) * size;

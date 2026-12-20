@@ -7,6 +7,20 @@ const USER = {
   roles: ['ROLE_ADMIN', 'ROLE_USER'],
 }
 
+const EMPTY_DASHBOARD = {
+  activeTokens: 0,
+  expiredTokens: 0,
+  revokedTokens: 0,
+  totalTokens: 0,
+  enabledSchedules: 0,
+  totalSchedules: 0,
+  last24Hours: { total: 0, succeeded: 0, failed: 0, timeout: 0, canceled: 0, pendingOrRunning: 0 },
+  last7Days: [],
+  recentRuns: [],
+  unknownSteps: 0,
+  unknownRuns: 0,
+}
+
 function ok(data: unknown) {
   return { code: 'OK', message: '成功', data, requestId: 'e2e' }
 }
@@ -33,8 +47,11 @@ async function installMockBackend(context: BrowserContext): Promise<RefreshProbe
   // 概览页挂载后会拉取业务列表统计，避免在纯 mock 测试中穿透到本机后端触发 401。
   await context.route('**/api/v1/game-tokens', (route) => route.fulfill({ json: ok([]) }))
   await context.route('**/api/v1/game-tokens/groups', (route) => route.fulfill({ json: ok([]) }))
-  await context.route('**/api/v1/task-templates', (route) => route.fulfill({ json: ok([]) }))
-  await context.route('**/api/v1/scheduled-tasks', (route) => route.fulfill({ json: ok([]) }))
+  await context.route(/\/api\/v1\/task-templates(\?.*)?$/, (route) => route.fulfill({ json: ok([]) }))
+  await context.route(/\/api\/v1\/scheduled-tasks(\?.*)?$/, (route) => route.fulfill({ json: ok([]) }))
+  await context.route('**/api/v1/dashboard/overview', (route) =>
+    route.fulfill({ json: ok(EMPTY_DASHBOARD) }),
+  )
 
   await context.route('**/api/v1/auth/csrf', (route) => route.fulfill({
     json: ok({ headerName: 'X-XSRF-TOKEN', cookieName: 'XSRF-TOKEN' }),

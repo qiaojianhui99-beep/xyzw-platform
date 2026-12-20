@@ -7,6 +7,7 @@ import com.xyzw.helper.exception.ThrowUtils;
 import com.xyzw.helper.mapper.RoleMapper;
 import com.xyzw.helper.mapper.UserMapper;
 import com.xyzw.helper.mapper.UserRoleMapper;
+import com.xyzw.helper.metrics.XyzwMetrics;
 import com.xyzw.helper.model.dto.AuthPayload;
 import com.xyzw.helper.model.dto.LoginRequest;
 import com.xyzw.helper.model.dto.PasswordChangeRequest;
@@ -64,13 +65,14 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final boolean bootstrapAdminFirstUser;
     private final AuditRecorder auditRecorder;
+    private final XyzwMetrics metrics;
 
     public AuthService(UserMapper userMapper, UserRoleMapper userRoleMapper, RoleMapper roleMapper,
                        UserRepository userRepository, RedisRefreshSessionStore sessionStore,
                        RedisAuthRateLimiter rateLimiter, JwtTokenProvider jwtTokenProvider,
                        XyzwSecurityProperties securityProperties, PasswordEncoder passwordEncoder,
                        @Value("${xyzw.auth.bootstrap-admin-first-user:false}") boolean bootstrapAdminFirstUser,
-                       AuditRecorder auditRecorder) {
+                       AuditRecorder auditRecorder, XyzwMetrics metrics) {
         this.userMapper = userMapper;
         this.userRoleMapper = userRoleMapper;
         this.roleMapper = roleMapper;
@@ -82,6 +84,7 @@ public class AuthService {
         this.passwordEncoder = passwordEncoder;
         this.bootstrapAdminFirstUser = bootstrapAdminFirstUser;
         this.auditRecorder = auditRecorder;
+        this.metrics = metrics;
     }
 
     /** 注册（§3.1）：限流 → 用户名唯一 → BCrypt 入库 → 首用户授 ROLE_ADMIN（开关 + advisory lock）。 */
@@ -146,16 +149,19 @@ public class AuthService {
     public AuthPayload refresh(HttpServletRequest request, HttpServletResponse response) {
         RefreshToken token = RefreshToken.parse(currentRefreshToken(request)).orElse(null);
         if (token == null) {
+            metrics.recordRefreshReplay("rejected");
             clearRefreshCookie(response);
             throw new BusinessException(ErrorCode.AUTH_REFRESH_INVALID);
         }
         var session = sessionStore.find(token.sid()).orElse(null);
         if (session == null) {
+            metrics.recordRefreshReplay("rejected");
             clearRefreshCookie(response);
             throw new BusinessException(ErrorCode.AUTH_REFRESH_INVALID);
         }
         UserEntity user = userMapper.findById(session.userId());
         if (user == null || !"ACTIVE".equals(user.getStatus())) {
+            metrics.recordRefreshReplay("rejected");
             sessionStore.revokeAuthenticated(session.userId(), token.sid());
             clearRefreshCookie(response);
             throw new BusinessException(ErrorCode.AUTH_SESSION_REVOKED);
@@ -165,8 +171,18 @@ public class AuthService {
         clearRefreshCookie(response);
         switch (rotation.status()) {
             case OK -> { }
-            case INVALID -> throw new BusinessException(ErrorCode.AUTH_REFRESH_INVALID);
-            case REVOKED -> throw new BusinessException(ErrorCode.AUTH_SESSION_REVOKED);
+            case INVALID -> {
+                metrics.recordRefreshReplay("rejected");
+                throw new BusinessException(ErrorCode.AUTH_REFRESH_INVALID);
+            }
+            case REVOKED -> {
+                metrics.recordRefreshReplay("rejected");
+                throw new BusinessException(ErrorCode.AUTH_SESSION_REVOKED);
+            }
+            case REPLAY -> {
+                metrics.recordRefreshReplay("detected");
+                throw new BusinessException(ErrorCode.AUTH_REFRESH_INVALID);
+            }
         }
         setRefreshCookie(response, next, rotation.ttlMillis());
         List<String> roles = userRoleMapper.findRoleNames(user.getId());

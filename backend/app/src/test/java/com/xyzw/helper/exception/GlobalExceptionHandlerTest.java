@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 
 import java.util.Set;
 
@@ -153,6 +154,13 @@ class GlobalExceptionHandlerTest {
                 .andExpect(content().string(not(containsString("internal-only-detail"))));
     }
 
+    @Test
+    void clientDisconnectIsNotReportedAsServerErrorOrRewrittenAsJson() throws Exception {
+        mvc.perform(get("/test/disconnected").accept(MediaType.TEXT_EVENT_STREAM))
+                .andExpect(status().isOk())
+                .andExpect(content().string(""));
+    }
+
     @RestController
     static class TestController {
         @GetMapping("/test/business")
@@ -189,6 +197,11 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/test/unexpected")
         public void unexpected() {
             throw new IllegalStateException("internal-only-detail");
+        }
+
+        @GetMapping("/test/disconnected")
+        public void disconnected() throws AsyncRequestNotUsableException {
+            throw new AsyncRequestNotUsableException("Servlet container error notification for disconnected client");
         }
     }
 

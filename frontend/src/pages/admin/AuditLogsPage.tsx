@@ -1,4 +1,4 @@
-import { AuditOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons'
+import { ReloadOutlined, SearchOutlined } from '@ant-design/icons'
 import { useQuery } from '@tanstack/react-query'
 import {
   Alert,
@@ -33,6 +33,8 @@ const KNOWN_ACTIONS = [
   'TOKEN_IMPORT',
   'TOKEN_REVEAL',
   'TOKEN_DELETE',
+  'TOKEN_EXPIRED',
+  'TOKEN_CREDENTIAL_ROTATED',
 ]
 
 function actionColor(action?: string): string {
@@ -45,7 +47,10 @@ function actionColor(action?: string): string {
     case 'PASSWORD_CHANGE':
       return 'purple'
     case 'TOKEN_IMPORT':
+    case 'TOKEN_CREDENTIAL_ROTATED':
       return 'success'
+    case 'TOKEN_EXPIRED':
+      return 'warning'
     case 'LOGIN_FAILURE_LOCKED':
       return 'volcano'
     default:
@@ -131,21 +136,34 @@ export function AuditLogsPage() {
       title: '动作',
       dataIndex: 'action',
       key: 'action',
-      width: 190,
+      width: 300,
       render: (action: string | undefined) => (
-        <Tag color={actionColor(action)} icon={<AuditOutlined />}>
-          {action || '—'}
-        </Tag>
+        <Tooltip title={action || '—'}>
+          <Tag
+            color={actionColor(action)}
+            style={{
+              display: 'inline-block',
+              maxWidth: '100%',
+              marginInlineEnd: 0,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              verticalAlign: 'middle',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {action || '—'}
+          </Tag>
+        </Tooltip>
       ),
     },
     {
       title: '用户 ID',
       dataIndex: 'userId',
       key: 'userId',
-      width: 230,
+      width: 220,
       render: (userId: string | undefined) => (
         <Tooltip title={userId ?? '系统/未登录'}>
-          <Text className="mono-num" style={{ fontSize: 12 }} ellipsis>
+          <Text className="mono-num" style={{ display: 'block', maxWidth: '100%', fontSize: 12 }} ellipsis>
             {userId || '—'}
           </Text>
         </Tooltip>
@@ -154,28 +172,37 @@ export function AuditLogsPage() {
     {
       title: '目标',
       key: 'target',
-      width: 180,
+      width: 220,
       render: (_, record) => (
-        <Space direction="vertical" size={0}>
-          <Text style={{ fontSize: 13 }}>{record.targetType || '—'}</Text>
+        <div style={{ minWidth: 0, maxWidth: '100%' }}>
+          <Text
+            style={{ display: 'block', maxWidth: '100%', fontSize: 13 }}
+            ellipsis={{ tooltip: record.targetType }}
+          >
+            {record.targetType || '—'}
+          </Text>
           <Text
             type="secondary"
             className="mono-num"
-            style={{ fontSize: 12 }}
+            style={{ display: 'block', maxWidth: '100%', fontSize: 12 }}
             ellipsis={{ tooltip: record.targetId }}
           >
             {record.targetId || '—'}
           </Text>
-        </Space>
+        </div>
       ),
     },
     {
       title: 'IP',
       dataIndex: 'ip',
       key: 'ip',
-      width: 130,
+      width: 140,
       render: (ip: string | undefined) => (
-        <Text className="mono-num" style={{ fontSize: 12 }}>
+        <Text
+          className="mono-num"
+          style={{ display: 'block', maxWidth: '100%', fontSize: 12 }}
+          ellipsis={{ tooltip: ip }}
+        >
           {ip || '—'}
         </Text>
       ),
@@ -184,12 +211,21 @@ export function AuditLogsPage() {
       title: '详情',
       dataIndex: 'detail',
       key: 'detail',
+      width: 240,
       ellipsis: true,
       render: (detail: unknown) => {
         const summary = detailSummary(detail)
         return (
           <Tooltip title={summary}>
-            <Text className="mono-num" style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
+            <Text
+              className="mono-num"
+              style={{
+                display: 'block',
+                maxWidth: '100%',
+                fontSize: 12,
+                color: 'var(--color-text-secondary)',
+              }}
+            >
               {summary}
             </Text>
           </Tooltip>
@@ -260,7 +296,7 @@ export function AuditLogsPage() {
           columns={columns}
           dataSource={records}
           loading={auditQuery.isPending}
-          scroll={{ x: 1060 }}
+          scroll={{ x: 1350 }}
           expandable={{
             rowExpandable: (record) => record.detail !== null && record.detail !== undefined,
             expandedRowRender: (record) => (

@@ -32,8 +32,8 @@ class AdminSeedMigrationTest {
                 .schemas("prod_only")
                 .locations("classpath:db/migration")
                 .load();
-        // V1、V2、V4、V5、V6、V7、V8、V9（不含 db/seed-local/V3）
-        assertEquals(8, flyway.migrate().migrationsExecuted);
+        // V1、V2、V4~V11（不含 db/seed-local/V3）
+        assertEquals(10, flyway.migrate().migrationsExecuted);
 
         var jdbc = new JdbcTemplate(dataSource);
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM prod_only.users", Integer.class),
@@ -52,8 +52,8 @@ class AdminSeedMigrationTest {
                 .schemas("local_seed")
                 .locations("classpath:db/migration", "classpath:db/seed-local")
                 .load();
-        // V1~V9 共 9 个迁移（其中 V3 来自 classpath:db/seed-local）
-        assertEquals(9, flyway.migrate().migrationsExecuted);
+        // V1~V11 共 11 个迁移（其中 V3 来自 classpath:db/seed-local）
+        assertEquals(11, flyway.migrate().migrationsExecuted);
 
         var jdbc = new JdbcTemplate(dataSource);
         var encoder = new BCryptPasswordEncoder(10);

@@ -378,9 +378,9 @@ Run finished: SUCCEEDED
 
 | 响应/字段 | 要核对什么 | 实测（只填脱敏结论） | 缺失/漂移处置 |
 |---|---|---|---|
-| `role_getroleinfo.role.dailyTask.dailyTime` | 正数秒级时间；与 `serverTime()` 关系 | 待填 | 缺失/非正数：停止日常补差 |
-| `role.dailyTask.complete` | 键为 `completeCondition`，值为整数/`-1` | 待填 | 结构异常：停止写操作并记录 |
-| `role.dailyTask.dailyPoint` / `dailyReward` | 点数与已领映射 | 待填 | 与官方配置不符：停止领奖 |
+| `role_getroleinfo.role.dailyTask.dailyTime` | 正数秒级时间；与 `serverTime()` 关系 | B1 实测类型匹配：正整数秒（2026-12-20） | 缺失/非正数：停止日常补差 |
+| `role.dailyTask.complete` | 键为 `completeCondition`，值为整数/`-1` | B1 实测类型匹配：10 个官方条件均可解码（9 已领/1 未完成，2026-12-20） | 结构异常：停止写操作并记录 |
+| `role.dailyTask.dailyPoint` / `dailyReward` | 点数与已领映射 | B1 关闭领奖未读取，待 B2 | 与官方配置不符：停止领奖 |
 | `role.hangUp` | `checkTime`、`helpFriend` 与槽位 | 待填 | 缺失：跳过加钟 |
 | `role.statistics` / `statisticsTime` | 当日计数与重置时间 | 待填 | 缺失：相关动作失败 |
 | `presetteam_getinfo` | BFS 归一化后的 `useTeamId` | 待填 | 无法解析：跳过战斗并尝试恢复 |

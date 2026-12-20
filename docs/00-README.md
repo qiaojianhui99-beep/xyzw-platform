@@ -14,9 +14,9 @@
 | 05 | `05-PHASE3-BUSINESS-PLAN.md` | **核心业务计划（v1.1）**：Phase 3——Token 保险箱（AES-256-GCM）、审计日志、任务模板/计划/Run 状态机、user_storage 云同步、旧数据迁移工具，T0~T10 任务拆解与 G3 门禁 | 开发 Phase 3 业务模块时照此执行 | T0~T10 已完成，G3 通过（验收记录 `docs/api/G3-VERIFICATION.md`；Redis 原生服务停用待管理员） |
 | 05a | `05a-PHASE3-REVIEW-FIX-PLAN.md` | **Phase 3 复审整改计划与执行记录**：R1~R10 逐项方案、验收与待决策项 | 推进控制面整改与核对待办时阅读 | 全部落地（2026-12-17）：R1～R10 及 R1～R8 定向回归用例已全部完成（见 §8） |
 | 06 | `06-PHASE4-FRONTEND-PLAN.md` | **Phase 4 前端业务页面与后端微信扫码收口计划（v1.1）**：方案 A 后端微信扫码会话设计、视觉规范承接、前端路由与 T0~T8 拆解、G4 门禁 | 推进 Phase 4 开发前评审与逐项落地时阅读 | 已完成（2026-12-17）：T0～T8 全部落地，G4 通过（验收记录 `docs/api/G4-VERIFICATION.md`）；GameFrame 兼容岛按 ADR 0005 延后至 Phase 5 |
-| 07 | `07-NEXT-STEPS.md` | **下一步执行清单**：当前进度盘点、Phase 0～7 归档、Phase 8 路线图、G8 验收门禁、收尾项与执行记录 | 暂停后恢复、开始或推进下一阶段前先读；按表执行并回填 | 持续维护（2026-12-19：Phase 0～7 / G0～G7 已归档；Phase 8 待实施） |
+| 07 | `07-NEXT-STEPS.md` | **下一步执行清单**：当前进度盘点、Phase 0～7 归档、Phase 8 路线图、G8 验收门禁、收尾项与执行记录 | 暂停后恢复、开始或推进下一阶段前先读；按表执行并回填 | 持续维护（2026-12-20：P8-1.1～P8-1.4 已实现并完成本地/真实页面验证；P8-2 B1 只读基线已真机通过；B2～B4、P8-3～P8-4 与 G8 待完成） |
 | 08 | `08-PHASE7-GAME-EXECUTOR-PLAN.md` | **Phase 7 第二批实施与契约**：第一批基线、核心日常闭环、9 类批量动作、前端表单/JSON 与日志筛选、WS 测试矩阵与 G7 门禁 | 推进 Phase 7 开发、评审与测试前先读 | 全部落地并通过 G7（2026-12-19，见 `docs/api/G7-VERIFICATION.md`） |
-| 09 | `09-PHASE8-PRODUCTION-HARDENING-PLAN.md` | **Phase 8 实施计划（待实施）**：Cron 时区、生产 `XYZW_GAME_*`、跨 Worker 同账号锁、Token 过期/扫码原地续期、剩余 17 类动作真机分批验证、指标告警与保留治理、KeyRing 与灰度门禁 | 开始 Phase 8 编码、真机放开与上线准备前先读；按 P8-1～P8-4 顺序实施 | 待实施；未通过 G8 前不标完成，G8 记录须实跑后生成 |
+| 09 | `09-PHASE8-PRODUCTION-HARDENING-PLAN.md` | **Phase 8 实施计划（P8-1 已实现，P8-2 B1 已通过，其余待实施）**：Cron 时区、生产 `XYZW_GAME_*`、跨 Worker 同账号锁、Token 过期/扫码原地续期、剩余 17 类动作真机分批验证、指标告警与保留治理、KeyRing 与灰度门禁 | 开始 Phase 8 编码、真机放开与上线准备前先读；按 P8-1～P8-4 顺序实施 | P8-1 已实现、P8-2 B1 已真机通过；B2～B4 与 P8-3～P8-4 待实施；未通过 G8 前不标 Phase 8 完成 |
 | ops | `ops/LIVE-GAME-DEBUG-GUIDE.md` | **本地真机联调手册**：带 Worker 启动、微信扫码（180 秒 TTL）、`role_sync` / `hang_up_claim` 首测、剩余 17 类动作分批放开、脱敏核验与排障 | 扫码添加测试号或首次连接真实游戏服前阅读 | 已完成首次真机联调验证（2026-12-19，见 `docs/api/G7-VERIFICATION.md` §2.3）；Phase 8 分批验证为计划 |
 | ops | `ops/DEPLOYMENT-AND-BACKUP.md` | **生产容器化部署、备份与恢复手册**：拓扑、密钥、构建、初始化管理员、备份恢复演练 | 首次生产部署、恢复或扩容前阅读 | Phase 6 已演练；Phase 8 新增环境变量/监控/保留治理按计划补充 |
 | ops | `ops/CANARY-AND-ROLLBACK.md` | **灰度切换与回滚手册**：Stage 0～3、监控阈值、回滚步骤与演练记录 | 上线放量、故障止血和回滚前阅读 | Phase 6 已演练；Phase 8 准入门禁与监控指标待实施后更新 |

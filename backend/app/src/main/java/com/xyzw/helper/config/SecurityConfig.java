@@ -46,7 +46,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/register", "/api/v1/auth/login",
                                 "/api/v1/auth/refresh", "/api/v1/auth/logout").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/auth/csrf", "/api/v1/meta/health",
-                                "/actuator/health").permitAll()
+                                "/actuator/health", "/actuator/prometheus").permitAll()
                         // 容器错误分发（如 SSE 客户端断开后的 async error dispatch）不带业务鉴权头
                         .requestMatchers("/error").permitAll()
                         .requestMatchers("/api/v1/admin/**")

@@ -3,16 +3,16 @@
 | 项目 | 内容 |
 |---|---|
 | 文档性质 | Phase 8 实施计划、目标契约、测试矩阵与 G8 验收标准 |
-| 文档版本 | v1.0（规划稿，待实施） |
+| 文档版本 | v1.2（P8-1 已实现，P8-2 B1 只读基线通过，待 G8） |
 | 编写日期 | 2026-12-19 |
 | 编写基线 | `97e7421`（`docs/api/G7-VERIFICATION.md` 记录的 G7 通过基线） |
 | 主要读者 | 后端开发、前端开发、AI 协作会话、测试与真机联调者、运维与发布负责人、项目维护者 |
 | 硬性红线索引 | 第 1.1 节 |
 | G8 门禁目标 | 第 6 节；验收记录必须在实跑后生成于 `docs/api/G8-VERIFICATION.md` |
 | 前置依赖 | `docs/07-NEXT-STEPS.md`、`docs/08-PHASE7-GAME-EXECUTOR-PLAN.md`、`docs/api/G7-VERIFICATION.md`、`docs/ops/LIVE-GAME-DEBUG-GUIDE.md`、`docs/ops/DEPLOYMENT-AND-BACKUP.md`、`docs/ops/CANARY-AND-ROLLBACK.md` |
-| 当前状态 | **Phase 8 待实施，尚未通过 G8。文中 P8-1～P8-4 均为目标契约，不是已完成功能。** |
+| 当前状态 | **Phase 8 部分实施：P8-1.1～P8-1.4 已实现并完成本地定向/真实页面验证；P8-2 B1 只读日常基线已真机通过，B2～B4 待实施；P8-3～P8-4 待实施；G8 尚未通过。** |
 
-> **状态边界：** 当前仓库的真实状态仍以基线 `97e7421` 为准：Phase 0～7 已完成，后端 `230/230`、前端单测 `49/49`、Playwright E2E `18/18`、迁移工具 `3/3`；真机只实际验证了微信扫码、`role_sync` 与 `hang_up_claim`。本文件只规划和约束下一阶段实现；任何 P8 项只有在代码、测试、真实环境证据和文档回填全部完成后才能改标「完成」。
+> **状态边界：** 代码基线为 `97e7421`（Phase 0～7 / G0～G7 已完成）；2026-12-20 已落盘 P8-1.1～P8-1.4 实现，并完成 P8-2 B1 只读日常基线真机验证；G8 全量门禁尚未通过，P8-2 B2～B4、P8-3 与 P8-4 仍为待实施。后端 Testcontainers 集成测试因当前环境无 Docker 尚未复跑；`docs/api/G8-VERIFICATION.md` 不得提前创建或标为通过。
 
 ---
 
@@ -372,18 +372,32 @@ POST /api/v1/game-tokens/wechat-qr/sessions/{sessionId}/confirm
 | `boss_tower` | `{"towerRange":"auto","bossCount":1,"boxCount":1}` | 先读取 `bosstower_getinfo` 的 `towerId`；核对 1 次 BOSS、1 次开箱与层数 |
 | `camp_challenge` | `{"formationId":1,"maxChallenges":1,"claimTasks":false}` | 先读 `presetteam_getinfo` 与 `club_getinfo`；核对今日次数、目标、挑战结果与阵容恢复 |
 
-`daily_routine` 战斗子集（在 B2 基础上线后单独开启）：
+`daily_routine` 战斗子集（可直接作为独立模板；其余写入开关全部显式关闭）：
 
 ```json
 {
+  "share": false,
+  "friendGold": false,
+  "buyGold": false,
+  "buyGoldTimes": 1,
+  "freeRecruit": false,
+  "claimHangUp": false,
+  "claimReward": false,
+  "fillHelpSlots": false,
+  "claimBottle": false,
+  "openBox": false,
+  "blackMarket": false,
+  "claimCollection": false,
+  "clubSignIn": false,
+  "claimMail": false,
   "arenaEnable": true,
   "arenaFormation": 1,
   "arenaMaxBattles": 1,
   "bossTimes": 1,
   "bossFormation": 1,
   "dailyBossTimes": 1,
-  "claimDailyTaskPoints": true,
-  "claimDailyPointRewards": true,
+  "claimDailyTaskPoints": false,
+  "claimDailyPointRewards": false,
   "claimWeeklyPointRewards": false
 }
 ```
@@ -424,7 +438,7 @@ POST /api/v1/game-tokens/wechat-qr/sessions/{sessionId}/confirm
 
 | 日期 | 批次/动作 | 测试账号别名 | Run ID | 结果 | 观察到的业务码/字段 | 零泄露计数 |
 |---|---|---|---|---|---|---|
-| 待填 | B1 | 仅别名 | 待填 | 待填 | 待填 | 待填 |
+| 2026-12-20 | B1 只读日常基线 | 核桃-0-94087470 | cd1f2967-a1b0-4b44-bf40-48a44f107bc9 | SUCCEEDED | 官方配置 version=2bc549c405 tasks=10（dailyRewards=5/weeklyRewards=5/hangUpMs=5000）；dailyTime=1797696000 tasks=10 pending=1 claimable=0 claimed=9；未处理条件 1 跳过；无写命令；Token 仍 ACTIVE | 0 / 0 |
 
 ---
 
@@ -753,3 +767,50 @@ cd ..
 - 新增实现完成后，在 `docs/api/G8-VERIFICATION.md` 回填实际命令/数量/日期/边界；同步更新 `docs/07-NEXT-STEPS.md` 附录 A、`docs/00-README.md` 索引与有关运维手册。
 - 文档中的「当前事实」以代码与 Git 基线为准；修改行为或默认值时，同一提交更新契约、示例与测试断言。
 - 严禁提前把目标契约写成已完成；严禁在文档示例或测试夹具中放入真实 Token、真实 `combUser`、真实 Webhook URL 或生产密钥。
+
+---
+
+## 9. P8-1 执行记录（2026-12-20）
+
+| 子项 | 实现与验证证据 | 当前边界 |
+|---|---|---|
+| P8-1.1 Cron 时区 | `TaskWorkerProperties.cronZone` / `Clock` 调度、`ScheduledTaskView.cronZone/nextRunTimes`、前端时区与未来 3 次/暂停配置预览；`TaskSchedulerTimeZoneTest` 4/4，前端四件套 + Playwright 7/7；ego lite 实际计划页显示 `Asia/Shanghai` 与 3 次预览 | Testcontainers PostgreSQL 时区集成用例已加入，当前机器无 Docker，待 CI/容器环境复跑 |
+| P8-1.2 生产 `XYZW_GAME_*` | `application.yml`、`compose.yaml`、`.env.example` 透传；`GameSessionPropertiesTest` 4/4；两份 Compose config 通过；以 `XYZW_WORKER_CRON_ZONE=UTC` 启动后 ego lite 页面真实显示 `UTC` | 仍需在目标生产编排环境执行 `docker compose config` 与滚动重建验证 |
+| P8-1.3 跨 Worker 同账号锁 | `RedisAccountLockService` + renew/release Lua + owner compare + TTL/续期/取消/fail-closed；单元测试 3/3；ego lite 实际创建 `role_sync` 计划并触发 Run，日志 `Run finished: SUCCEEDED` | 双 Worker Testcontainers 并发用例已加入，待容器环境实跑；多 Worker 仍保持 `1` |
+| P8-1.4 过期写回与原地续期 | `TokenExpiryService`、200760/致命关闭写回、幂等 `TOKEN_EXPIRED` 审计、`targetTokenId` 续期保留绑定、审计 `TOKEN_CREDENTIAL_ROTATED`、前端过期行续期弹窗；后端定向单测 6/6，前端四件套 + Playwright 7/7；ego lite 实际在 `/tokens` 打开续期弹窗并显示真实二维码 | 真实微信扫码轮换需人工扫码；200760 与致命关闭的 PostgreSQL/Redis 集成用例已加入，普通超时/断连 UNKNOWN 回归保留，待容器环境复跑 |
+
+**G8 状态：未通过，未创建 `docs/api/G8-VERIFICATION.md`。** P8-2 真机 17 动作、P8-3 可观测/Webhook/保留治理、P8-4 CI/KeyRing 仍按本计划后续推进。
+
+---
+
+## 10. P8-2 执行记录（2026-12-20）
+
+### 10.1 B1 只读日常基线
+
+**官方配置地址纠正（真实页面发现）：**
+- 原实现请求 `https://xxz-xyzw-res.hortorgames.com/data/{version}/config.json`，真实返回 `404`（HTML），日志停在 `官方任务配置读取失败 status=404，停止日常补差`，未产生任何游戏写命令。
+- 核对官方客户端资源加载逻辑后确认真实发布形态为 Cocos 2.4 资源包：
+  1. 固定清单 `https://xxz-xyzw-res.hortorgames.com/remote/config/config.{bundleVersion}.json`；
+  2. 从清单 `paths`/`uuids`/`versions.import` 解析 `config` 资源（压缩 uuid 按 Cocos 字母表还原为 36 位 uuid，读取 import 版本；兼容 `packs` 打包形态）；
+  3. 固定前缀下载 `https://xxz-xyzw-res.hortorgames.com/remote/config/import/{uuid前2位}/{uuid}.{importVersion}.json`；
+  4. 流式抽取 `DailyTaskConf`/`DayLimitConf`/`WeekLimitConf`/`ConstantConf`，不把 11MB 级资源整体缓存或输出到日志。
+- 实现仍固定官方域名与 `/remote/config/` 前缀，只接受受校验的资源标识拼接路径，不接受响应中的任意下载地址；默认响应体上限 64MB、超时 30s。
+
+**实现与测试：**
+- `HttpOfficialConfigFetcher` 清单 + 资源两段式拉取、uuid 解码、import 版本校验、pack 支持与流式字段抽取；`OfficialConfigCacheTest` 6/6（包含重定向路径校验、404、超限、非法清单/非法资源标识、pack 路径）。
+- 真实 CDN 冒烟抓取：`version=2bc549c405`，解析 `tasks=10 dailyRewards=5 weeklyRewards=5 hangUpMs=5000`，耗时约 1.1s。
+
+**ego lite 真实页面验证：**
+- 计划 `bcbc365d-d6e7-424c-8994-79f841dde7c9`（模板 `P8-B1-只读日常基线`，`daily_routine` 全写开关关闭，目标 Token `核桃-0-94087470`），在 `/tasks/schedules` 手动触发生成 Run `cd1f2967-a1b0-4b44-bf40-48a44f107bc9`。
+- 页面结果：Run `成功`，步骤 `daily_routine` `SUCCEEDED`，9 条日志：
+  - `官方任务配置版本 version=2bc549c405`
+  - `官方任务配置就绪 version=2bc549c405 tasks=10`
+  - `角色同步成功 name=核桃 lv=6000 power=9719857190`
+  - `服务端日常状态 dailyTime=1797696000 tasks=10 pending=1 claimable=0 claimed=9`
+  - `WARN ... 官方配置包含未处理的日常条件 1，跳过该条件且不猜测动作`
+  - `Step 1 (daily_routine) succeeded: game_action=daily_routine accounts=1/1`
+  - `Run finished: SUCCEEDED`
+- 写入核验：`task_logs` 中该 Run 没有 `system_mysharecallback`/`task_claim*`/`system_buygold`/`black_market`/`open_box`/战斗/签到类日志；`game_tokens` 目标 Token 仍为 `ACTIVE`。
+- 零泄露核验：`task_logs` 与 `audit_logs` 敏感模式计数均为 `0`；仅有的 `wss://` 日志不带 query。
+
+**边界：** B2～B4 会写入真实游戏数据，需用户明确同意后再执行；本轮未执行 B2～B4。G8 仍未通过，未创建 `docs/api/G8-VERIFICATION.md`。

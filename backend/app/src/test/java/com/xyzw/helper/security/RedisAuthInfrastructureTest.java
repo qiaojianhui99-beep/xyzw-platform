@@ -136,7 +136,7 @@ class RedisAuthInfrastructureTest {
         sessions.create(userId, 4, token);
         RefreshToken next = token.rotateSecret();
         assertEquals(OK, sessions.rotate(userId, 4, true, token, next).status());
-        assertEquals(INVALID, sessions.rotate(userId, 4, true, token, token.rotateSecret()).status());
+        assertEquals(REPLAY, sessions.rotate(userId, 4, true, token, token.rotateSecret()).status());
         assertRemoved(userId, token);
         assertEquals(INVALID, sessions.rotate(userId, 4, true, next, next.rotateSecret()).status());
     }
@@ -217,7 +217,7 @@ class RedisAuthInfrastructureTest {
         List<RedisRefreshSessionStore.RotationStatus> results = concurrent(2,
                 () -> sessions.rotate(userId, 4, true, token, token.rotateSecret()).status());
         assertEquals(1, results.stream().filter(OK::equals).count());
-        assertEquals(1, results.stream().filter(INVALID::equals).count());
+        assertEquals(1, results.stream().filter(REPLAY::equals).count());
         assertRemoved(userId, token);
     }
 

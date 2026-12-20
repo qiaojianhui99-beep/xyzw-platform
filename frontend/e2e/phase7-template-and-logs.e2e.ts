@@ -48,7 +48,7 @@ test('Phase 7 P7-2C：模板表单与高级 JSON 双向同步（保留未知键�
   ]
   const createdTemplates: Array<{ name: string; kind: string; config: Record<string, unknown> }> = []
 
-  await context.route('**/api/v1/task-templates', async (route) => {
+  await context.route(/\/api\/v1\/task-templates(\?.*)?$/, async (route) => {
     const method = route.request().method()
     if (method === 'GET') {
       await route.fulfill({ json: ok(templates) })

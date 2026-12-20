@@ -1,0 +1,679 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>XYZW 新旧项目对比与使用图解</title>
+  <link rel="stylesheet" href="guide.css">
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar" aria-label="文档目录">
+      <div class="brand">
+        <div class="brand-mark">X</div>
+        <div><strong>XYZW Console</strong><small>Visual Field Guide</small></div>
+      </div>
+      <nav class="toc">
+        <div class="toc-label">目录</div>
+        <a href="#overview"><span class="idx">01</span><span>差距总览</span></a>
+        <a href="#architecture"><span class="idx">02</span><span>新旧架构对比</span></a>
+        <a href="#map"><span class="idx">03</span><span>当前页面地图</span></a>
+        <a href="#quickstart"><span class="idx">04</span><span>六步上手流程</span></a>
+        <a href="#features"><span class="idx">05</span><span>功能逐页图解</span></a>
+        <a href="#library"><span class="idx">06</span><span>任务库与速查</span></a>
+        <a href="#boundary"><span class="idx">07</span><span>边界与下一步</span></a>
+      </nav>
+      <div class="sidebar-bottom">
+        <a class="pdf-link" href="XYZW-新旧对比与使用图解.pdf">打开 PDF 打印版</a>
+        <div class="sidebar-meta">运行快照 · 2026-12-20<br>当前工作区实测 · v2 控制台</div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="hero" id="top">
+        <div class="hero-kicker"><span class="pulse"></span> XYZW PLATFORM · 图解手册 · 2026-12-20</div>
+        <h1>从「浏览器工具箱」<br>到<span class="grad">「服务端自动化控制台」</span></h1>
+        <p class="hero-lead">旧版 <strong>xyzw-helper</strong> 与当前 <strong>xyzw-helper-v2</strong> 到底差多少？新版已经能做什么、每一项功能从哪里进入、任务如何从点击一路跑到游戏服——这份手册用真实界面和流程图一次讲清。</p>
+        <div class="hero-tags">
+          <span class="hero-tag">真实界面截图</span>
+          <span class="hero-tag">新旧差距盘点</span>
+          <span class="hero-tag">操作流程图</span>
+          <span class="hero-tag">任务与状态速查</span>
+        </div>
+        <div class="hero-stats">
+          <div class="hero-stat"><strong>10</strong><span>当前可访问页面 · 含登录 / 管理端</span></div>
+          <div class="hero-stat"><strong>19</strong><span>新版内置游戏任务预设</span></div>
+          <div class="hero-stat"><strong>41</strong><span>当前后端 REST API 路径</span></div>
+          <div class="hero-stat"><strong>287</strong><span>后端测试全通过 · 另有前端 53 / E2E 7</span></div>
+        </div>
+        <div class="hero-foot">
+          <span>阅读方式：左侧目录点击跳转 · 截图上的蓝色数字对应下方说明</span>
+          <span>当前服务：http://127.0.0.1:5173 · API / Worker 已运行</span>
+        </div>
+      </header>
+
+      <section class="section" id="overview">
+        <div class="eyebrow">01 · 差距总览</div>
+        <h2>先说结论：不是简单「少做了一半」，而是产品形态换了</h2>
+        <p class="lead">旧版是<strong>以浏览器为中心的万能工具箱</strong>：页面、协议、游戏 iframe、实时互动、日常脚本几乎都跑在浏览器里。新版把它拆成<strong>「可信控制面 + 服务端执行面」</strong>：浏览器只负责管理，账号、凭证、任务、日志都在服务端。<strong>自动化和安全底座明显更强，但旧版的交互式游戏体验没有原样搬过来。</strong></p>
+
+        <div class="verdict-grid">
+          <article class="verdict good">
+            <span class="pill">已换代并更强</span>
+            <h3>安全、编排与无人值守</h3>
+            <p>这部分不是平移，而是重新做了底座。</p>
+            <ul>
+              <li>真实账号体系：Access Token + HttpOnly Refresh Cookie + Redis 会话</li>
+              <li>游戏 Token 服务端 AES-256-GCM 保管，列表只出掩码</li>
+              <li>Java Worker 领取数据库队列，关掉网页也能按计划执行</li>
+              <li>Run / 步骤 / 日志 / 审计 / Dashboard / SSE 全链路可追踪</li>
+            </ul>
+          </article>
+          <article class="verdict gap">
+            <span class="pill">没有原样迁移</span>
+            <h3>浏览器里的游戏与实时玩法</h3>
+            <p>新版当前是控制台，不是游戏客户端。</p>
+            <ul>
+              <li>内嵌游戏 <span class="inline-code">/game</span>、多开 <span class="inline-code">/multi-game</span></li>
+              <li>实时盐场、军团战、游戏功能页、主线推关等交互界面</li>
+              <li>WebSocket / 消息调试工具、更新日志页</li>
+              <li>GameFrame 兼容岛已被架构决策明确延后</li>
+            </ul>
+          </article>
+          <article class="verdict cut">
+            <span class="pill">主动淘汰</span>
+            <h3>旧版的多渠道 Token 导入</h3>
+            <p>这是安全模型变化，不是漏做。</p>
+            <ul>
+              <li>手动粘贴 Base64</li>
+              <li>URL 拉取 Token</li>
+              <li>手机号验证码导入</li>
+              <li>伏羲 <span class="inline-code">.bin</span> / 单角色 BIN 导入</li>
+              <li>新版只保留<strong>微信扫码添加 / 续期</strong></li>
+            </ul>
+          </article>
+        </div>
+
+        <div class="gap-visual avoid">
+          <div class="gap-head">
+            <strong>旧版 22 个视图文件，今天都在哪里？</strong>
+            <span>按旧版 architecture.contract.json 逐项归类 · 新版对照当前运行代码</span>
+          </div>
+          <div class="gap-bar" role="img" aria-label="旧版22个视图：10个被覆盖，5个主动淘汰，2个明确延后，3个交互玩法未迁，2个辅助页未迁">
+            <div class="gap-seg" style="width:45.45%;background:#2563eb">10 已覆盖 / 替代</div>
+            <div class="gap-seg" style="width:22.73%;background:#e11d48">5 主动淘汰</div>
+            <div class="gap-seg" style="width:9.09%;background:#7c3aed">2 延后</div>
+            <div class="gap-seg" style="width:13.64%;background:#d97706">3 待补</div>
+            <div class="gap-seg" style="width:9.09%;background:#64748b">2 辅助</div>
+          </div>
+          <div class="gap-legend">
+            <div class="gap-key"><span class="dot" style="background:#2563eb"></span><strong>已覆盖 / 替代</strong><b>10</b><p>登录、注册、首页、Dashboard、单角色日常、批量日常、角色、个人资料、Token 导入入口、微信扫码。</p></div>
+            <div class="gap-key"><span class="dot" style="background:#e11d48"></span><strong>主动淘汰</strong><b>5</b><p>手动、URL、手机号、通用 BIN、单角色 BIN 导入；统一改为微信扫码。</p></div>
+            <div class="gap-key"><span class="dot" style="background:#7c3aed"></span><strong>明确延后</strong><b>2</b><p>GamePlayer / GameMultiPlayer：浏览器内嵌游戏与多开，ADR 0005 延后。</p></div>
+            <div class="gap-key"><span class="dot" style="background:#d97706"></span><strong>同类入口待补</strong><b>3</b><p>GameFeatures、LegionWar、PushingLevels：实时/交互玩法没有同等新页面；另有调试工具未迁。</p></div>
+            <div class="gap-key"><span class="dot" style="background:#64748b"></span><strong>辅助页</strong><b>2</b><p>Changelog 更新日志、独立 NotFound 页。属于低优先级外围页面。</p></div>
+          </div>
+        </div>
+
+        <div class="callout teal avoid">
+          <div class="bar"></div>
+          <div><strong>怎么读这组数字？</strong> 旧版 22 个视图里，<strong>7 个（5 个旧导入 + 2 个内嵌游戏）是明确不按原形态迁移</strong>，不是开发未完成；真正的功能待补集中在 <strong>3 类实时/交互玩法 + 调试工具</strong>，再加上运营与发布层面的工作。若只做「扫码托管 + 自动做任务」，新版主线已经成形；若要「在浏览器里玩游戏、看实时战场、手动操作各种玩法」，那部分目前仍是空白。</div>
+        </div>
+
+        <div class="subhead">
+          <h3>能力对照表：哪些增强、哪些缩水</h3>
+          <p>旧版依据公开 main 源码与架构契约；新版依据当前工作区和实机回归</p>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>能力</th><th>旧版 xyzw-helper</th><th>当前 xyzw-helper-v2</th><th>判定</th></tr></thead>
+            <tbody>
+              <tr><td><strong>身份与登录</strong></td><td>前端本地模拟注册/登录，Token 即身份；可选 API Key</td><td>真实用户表、BCrypt、JWT Access + Refresh Cookie、Redis 会话轮换、改密、禁用、踢下线</td><td><span class="tag up">增强</span></td></tr>
+              <tr><td><strong>Token 获取</strong></td><td>手动 Base64、URL、微信、手机号、BIN 等多种方式</td><td>仅微信扫码添加；过期可原地扫码续期并保留分组/计划绑定</td><td><span class="tag cut">范围收窄</span></td></tr>
+              <tr><td><strong>Token 存储</strong></td><td>明文在 localStorage / IndexedDB，浏览器可直接读</td><td>服务端 AES-256-GCM 加密；列表只显示掩码；查看明文需二次确认、限流并写审计</td><td><span class="tag up">增强</span></td></tr>
+              <tr><td><strong>任务执行</strong></td><td>浏览器内 Runner，页面关闭通常中断；另有可选 Fastify/Node Worker</td><td>Java Worker 独立进程领取 PostgreSQL 队列；租约、续租、取消、检查点、同账号分布式锁</td><td><span class="tag up">架构升级</span></td></tr>
+              <tr><td><strong>任务模板</strong></td><td>批量任务模块 12 个 JS 文件 + 多套前端交互入口</td><td>19 个内置预设；表单 / 高级 JSON 双向编辑；模板、计划、Run 三层解耦</td><td><span class="tag up">自动化更系统</span></td></tr>
+              <tr><td><strong>游戏内交互</strong></td><td>Vue 页面内嵌 Cocos 游戏、多开、实时盐场/军团战/推关/游戏功能页</td><td>没有浏览器内实时游戏视图；真实 WSS 由后端 Worker 执行预设动作</td><td><span class="tag defer">延后 / 缺失</span></td></tr>
+              <tr><td><strong>云同步</strong></td><td>33 个 localStorage 键的自动镜像，偏浏览器偏好/配置</td><td>结构化偏好云同步 + 通用 <span class="inline-code">user_storage</span> 版本化键值，乐观锁 409 冲突处理；改为显式操作</td><td><span class="tag change">语义变化</span></td></tr>
+              <tr><td><strong>观测与排障</strong></td><td>本地日志、消息测试器、WebSocket 测试页</td><td>Dashboard 异常概览、Run 实时 SSE、级别/关键词/账号筛选、审计日志、Prometheus 指标、Webhook 后端</td><td><span class="tag up">服务端增强</span></td></tr>
+              <tr><td><strong>管理能力</strong></td><td>无独立 RBAC 管理端</td><td>管理员审计筛选与展开、按用户 UUID 强制全端下线；普通用户看不到系统管理菜单</td><td><span class="tag up">新增</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="subhead">
+          <h3>自动化任务：12 个旧批量模块 → 19 个新预设</h3>
+          <p>数量更多，但不是一一改名；部分旧玩法并入组合动作，部分仍没有同名独立预设</p>
+        </div>
+        <div class="auto-compare">
+          <div class="auto-panel old">
+            <div class="auto-head"><h4>旧版公开 main · 批量任务模块</h4><div class="count">12</div></div>
+            <div class="chips">
+              <span class="chip old">Apex</span><span class="chip old">竞技场 Arena</span><span class="chip old">盐罐 Bottle</span><span class="chip old">营地挑战</span><span class="chip old">副本 Dungeon</span><span class="chip old">足球 Football</span><span class="chip old">挂机 HangUp</span><span class="chip old">道具/开箱 Item</span><span class="chip old">功法残卷 Legacy</span><span class="chip old">商店/黑市 Store</span><span class="chip old">爬塔 Tower</span><span class="chip old">玄武祝福</span>
+            </div>
+            <div class="callout amber" style="margin-top:16px;padding:13px 15px;font-size:12px">
+              <div class="bar"></div><div>旧版还有独立的日常 Runner、军团战、推关、实时盐场等页面，因此<strong>不能只看这 12 个文件判断总能力</strong>。</div>
+            </div>
+          </div>
+          <div class="auto-panel new">
+            <div class="auto-head"><h4>新版 · 模板弹窗内一键预设</h4><div class="count">19</div></div>
+            <div class="preset-subtitle">日常与单步 · 10 项</div>
+            <div class="chips">
+              <span class="chip new">每日全套日常</span><span class="chip new">挂机领奖+加钟</span><span class="chip new">每日+俱乐部签到</span><span class="chip new">俱乐部签到</span><span class="chip new">批量开宝箱</span><span class="chip new">黑市采购</span><span class="chip new">领取邮件附件</span><span class="chip new">盐罐收罐</span><span class="chip new">珍宝阁免费奖励</span><span class="chip new">角色连通检查</span>
+            </div>
+            <div class="preset-subtitle">批量专项 · 9 项</div>
+            <div class="chips">
+              <span class="chip teal">批量爬塔</span><span class="chip teal">批量怪塔/合成</span><span class="chip teal">批量钓鱼</span><span class="chip teal">批量招募</span><span class="chip teal">同步黑市清单</span><span class="chip teal">批量兑换码</span><span class="chip teal">咸王宝库</span><span class="chip teal">营地挑战</span><span class="chip teal">功法残卷领取</span>
+            </div>
+          </div>
+        </div>
+        <div class="callout amber avoid">
+          <div class="bar"></div>
+          <div><strong>差异提醒：</strong>新版在批量数量上更多，且加入写后回读、幂等跳过、服务端快照、取消检查与 <span class="inline-code">UNKNOWN</span> 不重发等保护。不过旧版批量模块中的<strong>Apex、足球、副本、玄武祝福</strong>没有同名独立新预设；竞技场则并入「每日全套日常」的可选子项。<strong>名字对不上不代表能力完全缺失，但交互式旧玩法与这些专项的覆盖不能混为一谈。</strong></div>
+        </div>
+      </section>
+
+      <section class="section new-page" id="architecture">
+        <div class="eyebrow">02 · 架构对比</div>
+        <h2>为什么界面看起来「少了」，但后端反而更重了？</h2>
+        <p class="lead">旧版把执行能力塞进浏览器，所以页面多、每个页面都是一个操作台；新版把执行收进 Worker，界面只留下管理控制面。下面这张图是两边最本质的区别。</p>
+
+        <div class="arch-grid">
+          <article class="arch-panel old">
+            <div class="arch-label"><h3>旧版：浏览器既当界面又当执行器</h3><span>本地优先</span></div>
+            <div class="arch-stack">
+              <div class="node amber"><strong>Vue 3 页面 · Pinia · 56 个组件</strong><span>Token 管理 / 日常 / 批量 / 实时玩法 / 游戏内嵌</span></div>
+              <div class="arrow-down">↓</div>
+              <div class="node amber"><strong>浏览器执行面</strong><span>Token Store · dailyTaskRunner · batch Runner · iframe Cocos</span></div>
+              <div class="arrow-down">↓<small>BON 二进制 WebSocket</small></div>
+              <div class="node"><strong>游戏服务器</strong><span>浏览器持有可直接使用的游戏凭证并直连</span></div>
+            </div>
+            <div class="arch-side">
+              <div class="mini-note"><b>本地存储</b><span>localStorage / IndexedDB，33 个历史键，Token 明文持久化</span></div>
+              <div class="node dashed"><strong>可选后端：Fastify + Node Worker + PostgreSQL</strong><span>只管定时任务托管与多设备镜像；不启动也不影响前端本地操作</span></div>
+            </div>
+          </article>
+          <article class="arch-panel new">
+            <div class="arch-label"><h3>新版：浏览器只做控制台，Worker 负责执行</h3><span>服务端事实源</span></div>
+            <div class="arch-stack">
+              <div class="node blue"><strong>React 19 浏览器控制台</strong><span>只持有短时 Access Token；页面关闭后任务继续运行</span></div>
+              <div class="arrow-down">↓<small>HTTPS JSON / REST</small></div>
+              <div class="node blue"><strong>Java API · /api/v1 · 41 个路径</strong><span>认证 · Token 保险箱 · 模板 / 计划 · Run 查询 · 管理审计</span></div>
+              <div class="arrow-down">↓</div>
+              <div class="node teal"><strong>PostgreSQL 业务事实源 + Redis 运行时</strong><span>用户/加密凭证/任务/步骤/日志 · 会话/限流/分布式锁/事件</span></div>
+              <div class="arrow-down">↑↓<small>队列 / Redis PubSub</small></div>
+              <div class="node teal"><strong>独立 Task Worker → 游戏 WSS</strong><span>SKIP LOCKED 领取 · 租约续期 · 检查点 · 取消边界 · UNKNOWN 保护</span></div>
+            </div>
+            <div class="arch-side">
+              <div class="mini-note"><b>凭据边界</b><span>游戏 Token 只在服务端加解密与内存会话中出现，普通列表只返回掩码</span></div>
+              <div class="mini-note"><b>实时反馈</b><span>Worker 写日志 → Redis 事件 → API SSE → 浏览器实时刷新</span></div>
+            </div>
+          </article>
+        </div>
+
+        <div class="essence-grid">
+          <div class="essence"><div class="k">BOUNDARY</div><strong>执行位置</strong><p>浏览器标签页 → 独立 Java Worker</p></div>
+          <div class="essence"><div class="k">SECRET</div><strong>信任边界</strong><p>明文在浏览器 → AEAD 密文在服务端</p></div>
+          <div class="essence"><div class="k">STATE</div><strong>状态真相</strong><p>Pinia / 本地状态 → 数据库状态机 + 检查点</p></div>
+          <div class="essence"><div class="k">OBSERVE</div><strong>可观测性</strong><p>本地面板 → Run SSE / 审计 / 指标 / 告警接口</p></div>
+        </div>
+      </section>
+
+      <section class="section new-page" id="map">
+        <div class="eyebrow">03 · 当前页面地图</div>
+        <h2>打开后你看到的，是这样一个控制台</h2>
+        <p class="lead">下面是当前本机真实运行界面，不是设计稿。整体分为左侧导航、顶部工具栏和主内容区。左侧「任务编排」是日常使用主路径；「系统管理」只对管理员显示。</p>
+
+        <figure class="figure">
+          <div class="browser">
+            <div class="browser-bar"><div class="browser-dots"><i></i><i></i><i></i></div><div class="browser-url">http://127.0.0.1:5173/ · 控制台概览</div></div>
+            <div class="shot">
+              <img src="assets/02-dashboard.png" alt="新版 XYZW Console 控制台概览界面">
+              <span class="hotspot" style="--x:19.7%;--y:20.4%" title="快捷操作">1</span>
+              <span class="hotspot" style="--x:18.8%;--y:29.0%" title="统计指标">2</span>
+              <span class="hotspot" style="--x:20.0%;--y:55.3%" title="异常提醒">3</span>
+              <span class="hotspot" style="--x:52.9%;--y:50.5%" title="7天趋势">4</span>
+            </div>
+          </div>
+          <figcaption class="figcaption">实机截图 · 当前数据为本地开发库：活跃账号 1/4、启用中计划 1/2、近 24 小时 Run 8 条（成功 6、失败 2）。</figcaption>
+        </figure>
+        <div class="legend-grid">
+          <div class="legend-item"><span class="num">1</span><div><strong>快捷操作</strong><p>「微信扫码添加账号」直达唯一入库方式；「管理 Token 保险箱」跳转账号页；刷新按钮重新拉取概览。</p></div></div>
+          <div class="legend-item"><span class="num">2</span><div><strong>四张核心指标卡</strong><p>活跃游戏账号、过期待续期 Token、启用中定时计划、近 24 小时 Run。Run 分项现包含成功、失败、超时、已取消、进行中，合计与总数一致。</p></div></div>
+          <div class="legend-item"><span class="num">3</span><div><strong>异常 / 待处理</strong><p>有过期 Token、失败 Run 或 UNKNOWN 步骤时在这里提醒。失败条目可点「执行记录」按日志定位。</p></div></div>
+          <div class="legend-item"><span class="num">4</span><div><strong>近 7 天趋势与下方摘要</strong><p>页面继续向下滚动可看到最近 Run 摘要、全部执行记录入口、快捷入口。顶部月亮 / 太阳图标切换深色 / 浅色主题。</p></div></div>
+        </div>
+
+        <div class="menu-map">
+          <div class="menu-card">
+            <h4>普通用户可见的 6 个入口</h4>
+            <div class="menu-list">
+              <div class="menu-row"><b>控制台概览</b><span>总览指标、异常、趋势与最近 Run</span></div>
+              <div class="menu-row"><b>Token 保险箱</b><span>游戏账号、角色、分组、扫码续期</span></div>
+              <div class="menu-row"><b>任务模板</b><span>定义「做什么」：任务类型 + 配置</span></div>
+              <div class="menu-row"><b>定时计划</b><span>定义「何时做、对谁做」：Cron + 目标账号</span></div>
+              <div class="menu-row"><b>执行记录</b><span>查看每次 Run、步骤检查点与实时日志</span></div>
+              <div class="menu-row"><b>个人与云同步</b><span>改密、偏好同步、通用 user_storage</span></div>
+            </div>
+          </div>
+          <div class="menu-card admin">
+            <h4>管理员额外可见的 2 个入口</h4>
+            <div class="menu-list">
+              <div class="menu-row"><b>审计日志</b><span>按动作 / 用户 UUID / 时间筛选，展开查看详情与 requestId</span></div>
+              <div class="menu-row"><b>会话管控</b><span>输入目标用户 UUID，强制其全端下线（高风险，会写 KICK_USER 审计）</span></div>
+            </div>
+            <div class="callout" style="margin-top:16px;padding:14px 16px;font-size:12px">
+              <div class="bar"></div><div><strong>右上角用户菜单：</strong>「修改密码」与「退出登录」。退出会清理当前浏览器登录态并回到登录页。</div>
+            </div>
+            <div class="figure tight">
+              <div class="browser">
+                <div class="browser-bar"><div class="browser-dots"><i></i><i></i><i></i></div><div class="browser-url">同一控制台 · 深色主题</div></div>
+                <div class="shot"><img src="assets/16-dashboard-dark.png" alt="深色主题下的控制台概览"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section new-page" id="quickstart">
+        <div class="eyebrow">04 · 六步上手</div>
+        <h2>第一次使用，按这一条链路走就对了</h2>
+        <p class="lead">记住一句话：<strong>先有账号，再做模板，然后绑计划，最后看 Run。</strong>模板决定「做什么」，计划决定「什么时候对谁做」，Run 是一次具体执行。</p>
+
+        <div class="callout teal avoid">
+          <div class="bar"></div>
+          <div><strong>本机现在就能用：</strong>浏览器打开 <span class="inline-code">http://127.0.0.1:5173</span>。本地开发默认管理员账号为 <span class="inline-code">admin</span> / <span class="inline-code">Admin123456</span>（仅本地 seed 环境，正式环境请立即改密）。后台 API、Worker、PostgreSQL、Redis 当前均已启动。</div>
+        </div>
+
+        <div class="flow-wrap">
+          <div class="flow-board" aria-label="六步使用流程">
+            <div class="flow-step"><div class="step-num">01</div><strong>登录控制台</strong><span>用户名 + 密码；Access Token 只放内存</span></div>
+            <div class="flow-arrow">→</div>
+            <div class="flow-step"><div class="step-num">02</div><strong>微信扫码入库</strong><span>Token 保险箱 → 扫码 → 勾选角色 → 服务端加密保存</span></div>
+            <div class="flow-arrow">→</div>
+            <div class="flow-step"><div class="step-num">03</div><strong>创建任务模板</strong><span>选 19 项预设之一或高级 JSON，保存「做什么」</span></div>
+            <div class="flow-arrow">→</div>
+            <div class="flow-step"><div class="step-num">04</div><strong>创建定时计划</strong><span>选模板 + Cron + 目标账号，保存「何时 / 对谁」</span></div>
+            <div class="flow-arrow">→</div>
+            <div class="flow-step"><div class="step-num">05</div><strong>到点或手动触发</strong><span>Worker 生成 / 领取 Run，后台执行游戏协议动作</span></div>
+            <div class="flow-arrow">→</div>
+            <div class="flow-step"><div class="step-num">06</div><strong>看 Run 与日志</strong><span>步骤、状态、实时日志、失败原因与取消入口</span></div>
+          </div>
+          <div class="flow-foot">
+            <span>自动执行：Cron 到点由 Worker 生成 Run</span><span>手动执行：计划行点击「触发」立即生成 PENDING Run</span><span>暂停计划：不再生成新 Run</span><span>删除计划：归档隐藏，但保留历史记录</span>
+          </div>
+        </div>
+
+        <div class="subhead">
+          <h3>一次 Run 的状态旅程</h3>
+          <p>颜色和文字与界面状态标签一致</p>
+        </div>
+        <div class="state-row">
+          <span class="state pending">PENDING 排队中</span><span class="state-arrow">→</span>
+          <span class="state running">RUNNING 运行中</span><span class="state-arrow">→</span>
+          <span class="state ok">SUCCEEDED 成功</span>
+        </div>
+        <div class="state-branches">
+          <div class="state-branch"><span class="state fail">FAILED</span><strong style="margin-top:8px">执行失败</strong><p>步骤错误或内部异常，查看日志定位；失败通知可进入 Webhook 投递链路。</p></div>
+          <div class="state-branch"><span class="state timeout">TIMEOUT</span><strong style="margin-top:8px">租约超时</strong><p>Worker 失联或租约过期，运行中步骤会标 UNKNOWN，避免误判结果。</p></div>
+          <div class="state-branch"><span class="state cancel">CANCELED</span><strong style="margin-top:8px">人工取消</strong><p>只有 PENDING / RUNNING 可取消；Worker 在步骤边界停止，页面会自动更新步骤终态。</p></div>
+          <div class="state-branch"><span class="state pending" style="color:#c2410c;background:#fff7ed;border-color:#fdba74">UNKNOWN</span><strong style="margin-top:8px">结果未知</strong><p>步骤级保护：不自动重发、不盲目重试，需人工查证服务端状态。</p></div>
+        </div>
+      </section>
+
+      <section class="section new-page" id="features">
+        <div class="eyebrow">05 · 功能逐页图解</div>
+        <h2>8 个功能区域，照着界面就能操作</h2>
+        <p class="lead">以下每一张都是本机当前界面。蓝色编号与下方说明一一对应；敏感操作都会在页面内二次确认或给出风险提示。</p>
+
+        <div class="feature" id="feature-dashboard">
+          <div class="feature-head"><div class="feature-no">01</div><div><h3>控制台概览：先看有没有异常，再决定处理什么</h3><p>每天打开系统后的第一站，面向上班族的「一屏巡检」。</p></div></div>
+          <div class="do-list">
+            <div class="do-item"><strong>怎么看健康状况</strong>颜色与数字：活跃账号看可用量，过期待续期 Token 应为 0；启用计划数与 Run 成功/失败/取消分项帮助判断是否正常运行。</div>
+            <div class="do-item"><strong>怎么处理异常</strong>黄色「异常 / 待处理」出现时，优先点执行记录，找红色 FAILED 或 UNKNOWN 步骤，按最近日志定位，不盲目重试。</div>
+            <div class="do-item"><strong>常用动作</strong>右上角月亮切主题；顶部刷新按钮立即更新概览；快捷操作可以一步跳到扫码入库或 Token 保险箱。</div>
+            <div class="do-item warn"><strong>注意</strong>「活跃游戏账号 1/4」的分母包含历史被撤销的账号，不等于你还拥有 3 个可用账号。活跃数才是可执行数量。</div>
+          </div>
+        </div>
+
+        <div class="feature" id="feature-tokens">
+          <div class="feature-head"><div class="feature-no">02</div><div><h3>Token 保险箱：管理游戏账号，而不是直接看 Token</h3><p>所有游戏凭据从这里进入，也只能通过服务端受控接口使用。</p></div></div>
+          <figure class="figure">
+            <div class="browser">
+              <div class="browser-bar"><div class="browser-dots"><i></i><i></i><i></i></div><div class="browser-url">http://127.0.0.1:5173/tokens · Token 保险箱</div></div>
+              <div class="shot">
+                <img src="assets/03-token-vault.png" alt="Token 保险箱页面，显示已导入的微信账号和行操作">
+                <span class="hotspot" style="--x:18.8%;--y:11.9%" title="搜索与分组筛选">1</span>
+                <span class="hotspot" style="--x:72.0%;--y:11.9%" title="分组管理">2</span>
+                <span class="hotspot" style="--x:85.6%;--y:11.9%" title="扫码添加">3</span>
+                <span class="hotspot" style="--x:78.4%;--y:26.9%" title="账号行操作">4</span>
+              </div>
+            </div>
+          </figure>
+          <div class="legend-grid">
+            <div class="legend-item"><span class="num">1</span><div><strong>搜索 / 分组筛选</strong><p>按账号名或掩码摘要搜索；下拉可按分组查看；没有匹配项会显示空状态。</p></div></div>
+            <div class="legend-item"><span class="num">2</span><div><strong>分组管理</strong><p>新建、删除分组，勾选成员。分组只是快捷选择目标，不改变账号本身。删除分组不会删除游戏账号。</p></div></div>
+            <div class="legend-item"><span class="num">3</span><div><strong>微信扫码添加账号</strong><p>唯一入库入口。二维码有效约 180 秒；扫码确认后后端自动拉取区服角色，再由你勾选需要入库的角色。</p></div></div>
+            <div class="legend-item"><span class="num">4</span><div><strong>账号行操作</strong><p>「角色」维护 roleKey / 昵称 / 区服；铅笔改账号显示名；眼睛是受限查看明文；垃圾桶是软删除 / 撤销，之后可以通过微信重新导入。</p></div></div>
+          </div>
+          <figure class="figure medium">
+            <div class="browser">
+              <div class="browser-bar"><div class="browser-dots"><i></i><i></i><i></i></div><div class="browser-url">微信扫码添加游戏账号 · 弹窗</div></div>
+              <div class="shot"><img src="assets/04-wechat-qr.png" alt="微信扫码添加游戏账号弹窗，显示二维码和约180秒提示"></div>
+            </div>
+            <figcaption class="figcaption">二维码过期可点「刷新二维码」重新生成。扫码确认后弹窗会切换为角色勾选列表，再由你确认入库。</figcaption>
+          </figure>
+          <div class="callout rose avoid">
+            <div class="bar"></div><div><strong>安全设计：</strong>常规列表永远只显示掩码；点击「查看明文」会先弹出高敏感提示，确认后才调用服务端揭示接口。该动作会强制写入 <span class="inline-code">TOKEN_REVEAL</span> 审计并受每小时限流。页面中不要随意复制或传播明文。</div>
+          </div>
+        </div>
+
+        <div class="feature" id="feature-templates">
+          <div class="feature-head"><div class="feature-no">03</div><div><h3>任务模板：先告诉系统「要做什么」</h3><p>模板 = 任务类型 kind + 配置 config。它不包含时间，也不绑定账号。</p></div></div>
+          <figure class="figure">
+            <div class="browser">
+              <div class="browser-bar"><div class="browser-dots"><i></i><i></i><i></i></div><div class="browser-url">http://127.0.0.1:5173/tasks/templates · 新建任务模板</div></div>
+              <div class="shot">
+                <img src="assets/06-template-presets.png" alt="新建任务模板弹窗，上半部分是19项游戏预设，下半部分是名称、类型和配置编辑器">
+                <span class="hotspot" style="--x:32.4%;--y:24.5%" title="19项一键预设">1</span>
+                <span class="hotspot" style="--x:32.6%;--y:45.1%" title="模板名称与类型">2</span>
+                <span class="hotspot" style="--x:34.0%;--y:62.1%" title="表单/JSON模式">3</span>
+                <span class="hotspot" style="--x:70.6%;--y:90.6%" title="保存模板">4</span>
+              </div>
+            </div>
+          </figure>
+          <div class="legend-grid">
+            <div class="legend-item"><span class="num">1</span><div><strong>19 项真实游戏预设</strong><p>日常与单步 10 项、批量专项 9 项。点击任意预设会自动填入「任务类型」与默认配置，再按需微调；不需要自己记 kind。</p></div></div>
+            <div class="legend-item"><span class="num">2</span><div><strong>模板名称与任务类型</strong><p>名称是给你自己看的，如「每日 12 点日常」；类型是 Worker 识别动作的 kind，如 <span class="inline-code">daily_routine</span>、<span class="inline-code">role_sync</span>。</p></div></div>
+            <div class="legend-item"><span class="num">3</span><div><strong>表单视图 / 高级 JSON</strong><p>19 个内置类型支持表单可视化；高级 JSON 可直接编辑完整配置，也用于 mock 或 steps 编排。高级 steps 会提示保留在 JSON，避免表单覆盖。</p></div></div>
+            <div class="legend-item"><span class="num">4</span><div><strong>保存</strong><p>保存前前端校验 JSON、必填项与 64KB 上限；保存后出现在模板列表，可编辑、删除或稍后被计划引用。被未删除计划引用时服务端会拒绝删除。</p></div></div>
+          </div>
+          <div class="callout amber avoid">
+            <div class="bar"></div><div><strong>推荐起手式：</strong>先只做低风险动作验证链路，例如「角色连通检查」或「挂机领奖+加钟」；确认 WSS、账号和日志都正常后，再创建「每日全套日常」或写操作较多的批量专项。</div>
+          </div>
+        </div>
+
+        <div class="feature" id="feature-schedules">
+          <div class="feature-head"><div class="feature-no">04</div><div><h3>定时计划：告诉系统「什么时候、对哪些账号做」</h3><p>计划 = 模板 + Cron + 目标 Token 列表。可以暂停、恢复、编辑、手动触发或删除。</p></div></div>
+          <figure class="figure">
+            <div class="browser">
+              <div class="browser-bar"><div class="browser-dots"><i></i><i></i><i></i></div><div class="browser-url">http://127.0.0.1:5173/tasks/schedules · 定时计划</div></div>
+              <div class="shot">
+                <img src="assets/07-schedules.png" alt="定时计划列表，显示引用模板、Cron时区、未来3次触发、目标账号、状态与操作">
+                <span class="hotspot" style="--x:91.2%;--y:11.9%" title="新建计划">1</span>
+                <span class="hotspot" style="--x:28.7%;--y:31.5%" title="Cron与时区">2</span>
+                <span class="hotspot" style="--x:45.5%;--y:31.5%" title="未来三次触发">3</span>
+                <span class="hotspot" style="--x:82.2%;--y:30.5%" title="计划操作">4</span>
+              </div>
+            </div>
+            <figcaption class="figcaption">表格列较多时可在表格底部横向滚动。暂停计划的未来时间会标注「配置预览」，不代表真的会执行。</figcaption>
+          </figure>
+          <div class="legend-grid">
+            <div class="legend-item"><span class="num">1</span><div><strong>新建计划</strong><p>进入后选择现有模板、填 Cron、勾选 ACTIVE 目标账号；也可以按分组快捷勾选。</p></div></div>
+            <div class="legend-item"><span class="num">2</span><div><strong>Cron 与时区</strong><p>6 段格式「秒 分 时 日 月 周」，默认按 Asia/Shanghai 解释。例如 <span class="inline-code">0 0 12 * * *</span> 是每天中午 12:00。</p></div></div>
+            <div class="legend-item"><span class="num">3</span><div><strong>未来 3 次触发</strong><p>保存前就能判断表达式是否符合预期。时区、暂停状态、触发时间都在列表可见。</p></div></div>
+            <div class="legend-item"><span class="num">4</span><div><strong>操作列</strong><p>编辑 / 暂停 / 恢复 / 触发 / 删除。暂停保留配置；删除后计划从列表隐藏，但历史 Run 保留，可在执行记录筛选「已删除」计划查看。</p></div></div>
+          </div>
+          <figure class="figure medium">
+            <div class="browser">
+              <div class="browser-bar"><div class="browser-dots"><i></i><i></i><i></i></div><div class="browser-url">新建定时计划 · 选择模板 / Cron / 目标账号</div></div>
+              <div class="shot">
+                <img src="assets/08-schedule-editor.png" alt="新建定时计划弹窗：任务模板下拉、Cron表达式输入框、目标Token多选与分组快捷勾选">
+                <span class="hotspot" style="--x:50.0%;--y:20.7%" title="选择任务模板">1</span>
+                <span class="hotspot" style="--x:50.0%;--y:29.4%" title="Cron表达式">2</span>
+                <span class="hotspot" style="--x:50.0%;--y:42.9%" title="选择目标账号">3</span>
+                <span class="hotspot" style="--x:66.9%;--y:52.1%" title="保存计划">4</span>
+              </div>
+            </div>
+          </figure>
+          <div class="legend-grid">
+            <div class="legend-item"><span class="num">1</span><div><strong>选模板</strong><p>模板必须先存在且未被删除。计划会按模板当前配置在每次 Run 时执行，所以改模板会影响后续所有引用它的计划。</p></div></div>
+            <div class="legend-item"><span class="num">2</span><div><strong>填 Cron</strong><p>输入框下方直接给出解释与时区。修改保存后列表会重新计算未来三次时间。</p></div></div>
+            <div class="legend-item"><span class="num">3</span><div><strong>选目标账号</strong><p>只列出 ACTIVE 账号，可多选最多 100 个；分组快捷勾选只合并组内活跃账号。已撤销或过期账号不会作为可执行目标。</p></div></div>
+            <div class="legend-item"><span class="num">4</span><div><strong>保存</strong><p>空模板或未选目标会被拦下。保存后默认启用；需要先观察可以先暂停，再编辑确认后恢复。</p></div></div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Cron 示例</th><th>含义（Asia/Shanghai）</th><th>适合场景</th></tr></thead>
+              <tbody>
+                <tr><td><code>0 0 12 * * *</code></td><td>每天 12:00:00</td><td>每日日常、俱乐部签到、邮件领取</td></tr>
+                <tr><td><code>0 30 8 * * MON-FRI</code></td><td>周一至周五 08:30:00</td><td>工作日早间自动巡检 / 轻量任务</td></tr>
+                <tr><td><code>0 0 3 1 1 *</code></td><td>每年 1 月 1 日 03:00:00</td><td>低频计划；适合先建好但暂不自动触发</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="feature" id="feature-runs">
+          <div class="feature-head"><div class="feature-no">05</div><div><h3>执行记录：一次 Run 到底做了什么，都能回看</h3><p>计划定义规则，Run 是规则的某一次实际执行；每一步与每条日志都挂在 Run 下面。</p></div></div>
+          <figure class="figure">
+            <div class="browser">
+              <div class="browser-bar"><div class="browser-dots"><i></i><i></i><i></i></div><div class="browser-url">http://127.0.0.1:5173/tasks/runs · 执行记录</div></div>
+              <div class="shot">
+                <img src="assets/09-runs.png" alt="执行记录列表，可按定时计划筛选 Run，显示状态、计划时间、开始结束时间与详情入口">
+                <span class="hotspot" style="--x:34.6%;--y:11.7%" title="按计划筛选">1</span>
+                <span class="hotspot" style="--x:37.4%;--y:25.8%" title="Run状态">2</span>
+                <span class="hotspot" style="--x:93.1%;--y:25.7%" title="查看详情与日志">3</span>
+              </div>
+            </div>
+          </figure>
+          <div class="legend-grid">
+            <div class="legend-item"><span class="num">1</span><div><strong>按计划筛选</strong><p>下拉包含当前正常计划，也包含已删除的归档计划；归档项标注「已删除」。从详情返回时保留当前筛选。</p></div></div>
+            <div class="legend-item"><span class="num">2</span><div><strong>状态与时间</strong><p>每行显示 Run 短 ID、最终 / 当前状态、计划时间、实际开始与结束时间。成功绿色、失败红色、已取消灰色。</p></div></div>
+            <div class="legend-item"><span class="num">3</span><div><strong>详情与日志</strong><p>点击进入详情，如果该 Run 还在 PENDING / RUNNING，顶部会出现「取消 Run」；同时列表会在运行期间自动刷新。</p></div></div>
+            <div class="legend-item"><span class="num">4</span><div><strong>历史不会因删除而消失</strong><p>删除计划只归档，不删 Run / 步骤 / 日志。已归档计划可在筛选下拉里找到并打开历史详情。</p></div></div>
+          </div>
+          <figure class="figure">
+            <div class="browser">
+              <div class="browser-bar"><div class="browser-dots"><i></i><i></i><i></i></div><div class="browser-url">http://127.0.0.1:5173/tasks/runs/{runId} · Run 详情</div></div>
+              <div class="shot">
+                <img src="assets/10-run-detail.png" alt="Run详情页：顶部状态与操作，基础信息，执行步骤与检查点，运行日志支持实时SSE与筛选">
+                <span class="hotspot" style="--x:54.7%;--y:11.9%" title="Run状态与刷新">1</span>
+                <span class="hotspot" style="--x:88.4%;--y:11.9%" title="取消Run">2</span>
+                <span class="hotspot" style="--x:31.2%;--y:53.2%" title="执行步骤">3</span>
+                <span class="hotspot" style="--x:93.0%;--y:75.0%" title="实时日志">4</span>
+              </div>
+            </div>
+          </figure>
+          <div class="legend-grid">
+            <div class="legend-item"><span class="num">1</span><div><strong>顶部状态与刷新</strong><p>展示 Run ID、最终状态、返回列表。运行中 / 步骤仍活动时每 2 秒自动拉取详情；取消后步骤稍后才落终态也会自动刷新。</p></div></div>
+            <div class="legend-item"><span class="num">2</span><div><strong>取消 Run</strong><p>只在 PENDING / RUNNING 可用。确认后 Worker 在当前步骤边界停止；若恰好自然完成，页面会自动刷新为最新状态。</p></div></div>
+            <div class="legend-item"><span class="num">3</span><div><strong>基础信息与执行步骤</strong><p>Worker ID、租约、起止时间、每个步骤状态与 checkpoint JSON。UNKNOWN 步骤禁止盲目重试。</p></div></div>
+            <div class="legend-item"><span class="num">4</span><div><strong>实时日志</strong><p>SSE 实时推送（断开自动降级轮询），显示条数 / 内存上限 1000；可按 INFO / WARN / ERROR 级别、关键词、账号名过滤并一键清空。</p></div></div>
+          </div>
+          <div class="callout amber avoid">
+            <div class="bar"></div><div><strong>日志级别怎么选：</strong>先取消勾选 INFO，只看 WARN / ERROR，通常最快定位失败原因；如果要知道执行到哪一步、跳过了什么，再保留 INFO 或按关键词搜索。日志包含账号名时仅显示日志本身写入的脱敏摘要。</div>
+          </div>
+        </div>
+
+        <div class="feature" id="feature-settings">
+          <div class="feature-head"><div class="feature-no">06</div><div><h3>个人与云同步：账号安全与偏好存储</h3><p>这里既是个人中心，也是新版的「持久化设置」入口。</p></div></div>
+          <figure class="figure">
+            <div class="browser">
+              <div class="browser-bar"><div class="browser-dots"><i></i><i></i><i></i></div><div class="browser-url">http://127.0.0.1:5173/settings · 个人与云同步（上半部分）</div></div>
+              <div class="shot">
+                <img src="assets/12-settings.png" alt="个人与云同步页面上半部分：个人资料、角色、修改登录密码表单与云同步区域">
+                <span class="hotspot" style="--x:19.1%;--y:10.5%" title="个人资料">1</span>
+                <span class="hotspot" style="--x:19.1%;--y:27.0%" title="修改密码">2</span>
+              </div>
+            </div>
+          </figure>
+          <div class="legend-grid">
+            <div class="legend-item"><span class="num">1</span><div><strong>个人资料</strong><p>显示用户名、显示名、用户 UUID 与角色。用户 UUID 也会在审计日志出现，管理员踢下线时会用到。</p></div></div>
+            <div class="legend-item"><span class="num">2</span><div><strong>修改登录密码</strong><p>需要当前密码、新密码、确认新密码。新密码 8～64 位且同时包含字母与数字；改密后当前会话保持可用，其他终端下线。</p></div></div>
+          </div>
+          <figure class="figure">
+            <div class="browser">
+              <div class="browser-bar"><div class="browser-dots"><i></i><i></i><i></i></div><div class="browser-url">http://127.0.0.1:5173/settings · 向下滚动：偏好云同步与云存储键</div></div>
+              <div class="shot">
+                <img src="assets/13-settings-storage.png" alt="设置页下半部分：偏好云同步按钮、当前主题侧边栏、云存储键列表与操作">
+                <span class="hotspot" style="--x:19.2%;--y:55.5%" title="云端偏好版本和当前值">1</span>
+                <span class="hotspot" style="--x:21.0%;--y:74.0%" title="同步与恢复按钮">2</span>
+                <span class="hotspot" style="--x:19.4%;--y:83.5%" title="云存储键列表">3</span>
+              </div>
+            </div>
+          </figure>
+          <div class="legend-grid">
+            <div class="legend-item"><span class="num">1</span><div><strong>偏好快照</strong><p>展示本地主题 / 侧边栏状态、云端版本、更新时间和云端 <span class="inline-code">userPreferences</span> 当前 JSON。未同步时会显示版本未同步。</p></div></div>
+            <div class="legend-item"><span class="num">2</span><div><strong>同步 / 恢复 / 重置</strong><p>「同步本地偏好到云端」把当前主题与侧栏设置写云；「从云端恢复」覆盖本地；「重置云端偏好」带乐观锁删除云端记录，本地值不变。</p></div></div>
+            <div class="legend-item"><span class="num">3</span><div><strong>云存储键 user_storage</strong><p>通用版本化键值。现有 <span class="inline-code">smoke.theme</span> 可查看 / 编辑 / 重置；「新增存储键」可创建 JSON 值。保存带 If-Match 版本号，版本冲突进入冲突处理。</p></div></div>
+            <div class="legend-item"><span class="num">4</span><div><strong>和旧版云同步的区别</strong><p>旧版是 33 个 localStorage 键的自动镜像；新版只提供显式偏好同步与受控通用键值，不能把旧浏览器里的所有状态自动搬过来。</p></div></div>
+          </div>
+        </div>
+
+        <div class="feature" id="feature-admin">
+          <div class="feature-head"><div class="feature-no">07</div><div><h3>审计日志：谁在什么时候做了什么</h3><p>只有 ROLE_ADMIN 可见。适合安全审计、追查敏感操作与定位请求 ID。</p></div></div>
+          <figure class="figure">
+            <div class="browser">
+              <div class="browser-bar"><div class="browser-dots"><i></i><i></i><i></i></div><div class="browser-url">http://127.0.0.1:5173/admin/audit-logs · 审计日志</div></div>
+              <div class="shot">
+                <img src="assets/14-audit-logs.png" alt="审计日志页面：动作、用户UUID、时间范围筛选，表格展示时间、动作、用户、目标、IP与详情">
+                <span class="hotspot" style="--x:19.0%;--y:11.2%" title="筛选条件">1</span>
+                <span class="hotspot" style="--x:72.5%;--y:29.9%" title="表头与数据列">2</span>
+                <span class="hotspot" style="--x:19.5%;--y:29.8%" title="展开详情">3</span>
+              </div>
+            </div>
+          </figure>
+          <div class="legend-grid">
+            <div class="legend-item"><span class="num">1</span><div><strong>筛选</strong><p>动作支持输入或选择已知事件，如 TOKEN_REVEAL、TOKEN_DELETE、KICK_USER、PASSWORD_CHANGE；用户 ID 必须是合法 UUID；时间范围开始须早于结束。</p></div></div>
+            <div class="legend-item"><span class="num">2</span><div><strong>表格</strong><p>展示时间、动作标签、用户 ID、目标类型 / 目标 ID、IP、详情摘要。长字段省略，悬停可看完整值；宽表可横向滚动。</p></div></div>
+            <div class="legend-item"><span class="num">3</span><div><strong>展开行</strong><p>点击最左加号展开 JSON 详情与 requestId，用于和 API 日志 / 指标关联排查。动作名过长也不会覆盖相邻列。</p></div></div>
+            <div class="legend-item"><span class="num">4</span><div><strong>常见动作含义</strong><p>TOKEN_IMPORT 入库、TOKEN_REVEAL 查看明文、TOKEN_DELETE 软删除、NOTIFICATION_ENDPOINT_* 通知端点变更、PASSWORD_CHANGE 改密、KICK_USER 强制下线。</p></div></div>
+          </div>
+        </div>
+
+        <div class="feature" id="feature-users">
+          <div class="feature-head"><div class="feature-no">08</div><div><h3>会话管控：应急把某个用户全端下线</h3><p>只有 ROLE_ADMIN 可见；这是高风险操作，不是常规用户管理列表。</p></div></div>
+          <figure class="figure medium">
+            <div class="browser">
+              <div class="browser-bar"><div class="browser-dots"><i></i><i></i><i></i></div><div class="browser-url">http://127.0.0.1:5173/admin/users · 会话管控</div></div>
+              <div class="shot">
+                <img src="assets/15-admin-users.png" alt="会话管控页面：高风险提示、目标用户UUID输入框和强制全端下线按钮">
+                <span class="hotspot" style="--x:19.2%;--y:15.8%" title="高风险提示">1</span>
+                <span class="hotspot" style="--x:40.0%;--y:33.4%" title="输入目标用户UUID">2</span>
+                <span class="hotspot" style="--x:59.2%;--y:33.4%" title="强制全端下线">3</span>
+              </div>
+            </div>
+          </figure>
+          <div class="legend-grid">
+            <div class="legend-item"><span class="num">1</span><div><strong>高风险提示</strong><p>踢人立即使目标用户全部登录会话失效（含 Refresh Token），并写入 KICK_USER 审计。旁边「查看审计日志」可跳转。</p></div></div>
+            <div class="legend-item"><span class="num">2</span><div><strong>目标用户 UUID</strong><p>输入框要求 UUID。当前版本不提供用户搜索列表，需要从审计日志的 userId 或用户设置页复制用户 UUID。</p></div></div>
+            <div class="legend-item"><span class="num">3</span><div><strong>强制全端下线</strong><p>输入合法 UUID 后按钮可用；会二次确认。不要对当前自己账号随意操作，否则当前会话也会被下线，需要重新登录。</p></div></div>
+            <div class="legend-item"><span class="num">4</span><div><strong>当前边界</strong><p>管理端只有审计日志和会话管控两个页面；更完整的用户列表、角色分配、批量操作目前没有前端界面。</p></div></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section new-page" id="library">
+        <div class="eyebrow">06 · 任务库与速查</div>
+        <h2>19 个预设做什么、怎么选、怎么排计划</h2>
+        <p class="lead">模板弹窗里的预设已经覆盖大部分日常与批量自动化。下面是按用途整理的中文索引，实际创建时直接点预设按钮即可填好 kind 和默认参数。</p>
+
+        <div class="task-library">
+          <div class="library-card">
+            <h3>日常与单步 · 10 项</h3>
+            <p>适合每天定时跑，或者先手动验证。</p>
+            <div class="preset-list">
+              <span class="preset-chip">每日全套日常</span><span class="preset-chip">挂机领奖+加钟</span><span class="preset-chip">每日+俱乐部签到</span><span class="preset-chip">俱乐部签到</span><span class="preset-chip">批量开宝箱</span><span class="preset-chip">黑市采购</span><span class="preset-chip">领取邮件附件</span><span class="preset-chip">盐罐收罐</span><span class="preset-chip">珍宝阁免费奖励</span><span class="preset-chip">角色连通检查</span>
+            </div>
+            <div class="callout teal" style="margin-top:16px;padding:13px 15px;font-size:12px"><div class="bar"></div><div><strong>用途拆解：</strong>「每日全套日常」是组合动作，用服务端快照补差签到、领奖、竞技场、BOSS、黑市等；「角色连通检查」只读拉取角色信息，最适合第一次验证 Token；「挂机领奖+加钟」用于收挂机奖励并补助力槽位。</div></div>
+          </div>
+          <div class="library-card">
+            <h3>批量专项 · 9 项</h3>
+            <p>写入或消耗更多，建议先看配置并在低额度账号验证。</p>
+            <div class="preset-list">
+              <span class="preset-chip teal">批量爬塔</span><span class="preset-chip teal">批量怪塔/合成</span><span class="preset-chip teal">批量钓鱼</span><span class="preset-chip teal">批量招募</span><span class="preset-chip teal">同步黑市清单</span><span class="preset-chip teal">批量兑换码</span><span class="preset-chip teal">咸王宝库</span><span class="preset-chip teal">营地挑战</span><span class="preset-chip teal">功法残卷领取</span>
+            </div>
+            <div class="callout amber" style="margin-top:16px;padding:13px 15px;font-size:12px"><div class="bar"></div><div><strong>共同保护：</strong>批量动作按命令间隔节流，中途可取消；写后回读或幂等判断；结果未知的步骤标 UNKNOWN 并停止，不自动重发。数量参数建议先小后大。</div></div>
+          </div>
+        </div>
+
+        <div class="subhead"><h3>四套典型使用配方</h3><p>从低风险到高自动化，建议按这个顺序熟悉系统</p></div>
+        <div class="recipe-grid">
+          <article class="recipe">
+            <div class="recipe-kicker">RECIPE 01 · 先验证链路</div>
+            <h4>Token 是否还有效：角色连通检查</h4>
+            <p>只读建立 WSS 会话并拉取 <span class="inline-code">role_getroleinfo</span>，不写游戏状态，适合新增账号或续期后验证。</p>
+            <ol><li>任务模板 → 新建 → 点「角色连通检查」→ 名称填「账号巡检」→ 保存。</li><li>定时计划 → 新建 → 选该模板，目标选新导入账号，保存。</li><li>计划行点「触发」→ 自动进入 Run 详情，看成功与日志。</li></ol>
+          </article>
+          <article class="recipe">
+            <div class="recipe-kicker">RECIPE 02 · 轻量日常</div>
+            <h4>每天挂机领奖 + 加钟</h4>
+            <p>适合先跑一个清晰的单步动作，确认日志和状态判定正常。</p>
+            <ol><li>模板点「挂机领奖+加钟」，按需保留 <span class="inline-code">claimReward</span>、<span class="inline-code">fillHelpSlots</span>。</li><li>计划 Cron 填 <code>0 0 9 * * *</code>（每天 09:00，Asia/Shanghai）。</li><li>保存并保持启用；第二天在 Dashboard / 执行记录确认自动生成的 Run。</li></ol>
+          </article>
+          <article class="recipe">
+            <div class="recipe-kicker">RECIPE 03 · 主力日常</div>
+            <h4>每日 12 点全套日常</h4>
+            <p>使用组合预设，按服务端状态补差，已完成的子任务自动跳过。</p>
+            <ol><li>模板点「每日全套日常」→ 切到表单视图逐项确认开关与次数。</li><li>名称如「每日 12 点日常」，保存。</li><li>计划 Cron <code>0 0 12 * * *</code>，目标可选分组并确认 ACTIVE 数量。</li><li>先手动触发一次查看 Run 日志，确认后恢复 / 保持启用。</li></ol>
+          </article>
+          <article class="recipe">
+            <div class="recipe-kicker">RECIPE 04 · 批量专项</div>
+            <h4>爬塔 / 钓鱼 / 招募按需跑</h4>
+            <p>这类动作消耗资源或改变阵容，建议单独模板、手动触发、小额度起步。</p>
+            <ol><li>模板选对应预设，检查层数 / 次数 / 是否自动领奖等参数。</li><li>计划可先建为年计划或暂停，仅用「触发」按钮手动执行。</li><li>打开 Run 详情盯执行步骤；如有疑问可取消，结果 UNKNOWN 时不重发。</li></ol>
+          </article>
+        </div>
+
+        <div class="callout amber avoid">
+          <div class="bar"></div><div><strong>关于自动执行：</strong>定时到点是 Worker 轮询数据库生成并领取 Run；如果只启动前端或只启动 API 而 Worker 没启动，计划不会真正执行。当前本机 Worker 已运行。手动触发用于测试也同样依赖 Worker 才会从 PENDING 走到 RUNNING / 终态。</div>
+        </div>
+      </section>
+
+      <section class="section new-page" id="boundary">
+        <div class="eyebrow">07 · 边界与下一步</div>
+        <h2>哪些已经能用，哪些还不能当成已完成</h2>
+        <p class="lead">功能对比不能只看页面数量。下面把「界面可见」「后端已备但无界面」「真机验证边界」分开，避免把演示成功误当成生产全部验收。</p>
+
+        <div class="boundary-grid">
+          <div class="boundary ready"><span class="status">界面已可用</span><h4>核心控制面与无人值守</h4><p>登录改密、扫码入库 / 续期、角色分组、19 项预设模板、Cron 时区预览、计划启停触发、Worker 执行、Run SSE 日志与取消、Dashboard、偏好云同步、审计与踢下线、计划删除保历史、SSE 断连静默处理。</p></div>
+          <div class="boundary partial"><span class="status">后端已有 · 界面待补</span><h4>通知、指标、保留治理</h4><p>后端已有用户级 Webhook 通知端点 API（企微 / 钉钉 / Bark / 通用，SSRF 校验、退避、脱敏）、Prometheus 指标、终态 Run/日志/审计保留清理配置。当前前端没有通知端点管理页，指标与清理属于运维配置，不是普通用户在左侧菜单能点的功能。</p></div>
+          <div class="boundary missing"><span class="status">明确未迁移</span><h4>浏览器内游戏与交互式玩法</h4><p>单开 / 多开游戏视图、Cocos iframe、实时盐场 / 军团战 / 主线推关 / 游戏功能页、消息测试器与 WebSocket 调试页。GameFrame 兼容岛按 ADR 0005 延后，需要时另立项评审。</p></div>
+          <div class="boundary partial"><span class="status">上线前仍需证据</span><h4>真机动作覆盖与 G8</h4><p>按项目文档：真实服已有 <span class="inline-code">role_sync</span>、<span class="inline-code">hang_up_claim</span> 以及 B1 只读日常基线的验证记录；其余批量 / 写操作仍需按 P8-2 分批低额度真机核对。G8 尚未签收，不能把 19 个预设存在等同于 19 个动作都已在线上生产验证。</p></div>
+          <div class="boundary partial"><span class="status">工程发布项</span><h4>多副本、密钥轮换、灰度</h4><p>P8-1 的时区、同账号锁、过期写回、原地续期已实现；生产多 Worker 前仍需完成发布门禁与灰度演练。单主密钥之外的 KeyRing / 重加密、CI 契约门禁、正式 Canary Stage 0～3 属于后续发布加固范围。</p></div>
+          <div class="boundary missing"><span class="status">体验缺口</span><h4>管理端仍是精简版</h4><p>管理员目前需要用户 UUID 才能踢下线，没有可视化用户列表、搜索、角色分配；通用云存储是键值编辑器，不是旧版 33 个浏览器键的自动迁移 / 持续镜像。旧版帮助、更新日志与调试工具也没有对应新版入口。</p></div>
+        </div>
+
+        <div class="subhead"><h3>如果继续优化，优先级建议</h3><p>先补「能让现有用户更顺手」的，再决定是否重做大型实时玩法</p></div>
+        <ol class="priority-list">
+          <li><div><strong>先把现有自动化用稳：</strong>以低风险账号从 <span class="inline-code">role_sync</span> → <span class="inline-code">hang_up_claim</span> → <span class="inline-code">daily_routine</span> 开始，观察 Dashboard 与 Run 日志；对批量写入动作控制次数和频率。</div></li>
+          <li><div><strong>补齐运营界面：</strong>通知端点管理页（新增 / 启停 / 测试 Webhook）、更友好的管理员用户列表与角色管理，可显著减少必须用 API 或 UUID 的情况。</div></li>
+          <li><div><strong>完善发布证据：</strong>按 P8-2 分批完成剩余动作真机核对、记录字段漂移；完成 G8 验收、监控告警阈值和灰度回滚演练后再扩大无人值守规模。</div></li>
+          <li><div><strong>把「旧版游戏感」当独立项目评估：</strong>若要恢复内嵌游戏、实时军团战 / 盐场交互，需要重新设计浏览器运行时、短时最小权限凭据、iframe 隔离与实时通信，不是补一两个页面就能等价替换。</div></li>
+        </ol>
+
+        <div class="callout teal avoid">
+          <div class="bar"></div>
+          <div><strong>最终判断：</strong>当前版本已经是一套可运行、可管理、可观测的<strong>服务端游戏任务自动化平台</strong>。与旧版相比，它用一部分交互玩法和旧导入渠道，换来了明显更强的安全性、稳定性、无人值守与自动化深度。真正需要你决定的是：<strong>你更看重「在网页里直接玩、实时操作」，还是「账号安全托管、定时自动跑、出了事能追溯」。</strong>新版目前把第二件事做得更完整。</div>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <strong>口径说明：</strong>旧版数据取自公开仓库 <span class="inline-code">qiaojianhui99-beep/xyzw-helper</span> 当前 main（c37679b，2026-11-10）的 <span class="inline-code">architecture.contract.json</span>、README 与源码结构，并结合本项目 <span class="inline-code">docs/01-REFACTOR-ARCHITECTURE.md</span> 对旧基线的描述；文档提到的旧 refactor 分支提交在当前远端不可直接获取。新版数据取自 2026-12-20 本机工作区与真实运行态：前端 10 个可访问页面、19 个预设、41 个 OpenAPI 路径、后端 287 项测试全通过、前端单测 53 项、Playwright E2E 7 项、实际浏览器回归。界面截图均为当前本机本地开发库的真实截图，账号名称与运行记录属于本地测试数据。
+      </footer>
+    </main>
+  </div>
+  <a class="backtop" href="#top" aria-label="返回顶部">↑</a>
+  <script>
+    (() => {
+      const links = [...document.querySelectorAll('.toc a')];
+      const sections = links.map((a) => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+      const backtop = document.querySelector('.backtop');
+      if ('IntersectionObserver' in window) {
+        const observer = new IntersectionObserver((entries) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            links.forEach((a) => a.classList.toggle('active', a.getAttribute('href') === '#' + entry.target.id));
+          }
+        }, { rootMargin: '-18% 0px -72% 0px', threshold: 0 });
+        sections.forEach((section) => observer.observe(section));
+      }
+      const onScroll = () => backtop.classList.toggle('show', window.scrollY > 700);
+      window.addEventListener('scroll', onScroll, { passive: true });
+      onScroll();
+    })();
+  </script>
+</body>
+</html>

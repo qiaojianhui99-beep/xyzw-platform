@@ -1,6 +1,6 @@
 -- KEYS: refresh hash, expected user's session set.
 -- ARGV: sid, expectedUserId, previousHash, nextHash, currentDbAuthVersion, activeFlag, slidingMillis.
--- Positive = lease milliseconds; -1 = INVALID; -2 = REVOKED.
+-- Positive = lease milliseconds; -1 = INVALID; -2 = REVOKED; -3 = REPLAY (old secret on live session).
 if redis.call('EXISTS', KEYS[1]) == 0 then
     redis.call('SREM', KEYS[2], ARGV[1])
     return -1
@@ -21,8 +21,9 @@ if redis.call('HGET', KEYS[1], 'status') ~= 'VALID' or now >= absolute then
     return -1
 end
 if redis.call('HGET', KEYS[1], 'tokenHash') ~= ARGV[3] then
+    -- Live valid session presented an outdated secret: treat as replay and revoke the session.
     removeSession()
-    return -1
+    return -3
 end
 -- auth_version is BIGINT: compare exact decimal strings, never Lua floating-point numbers.
 if ARGV[6] ~= '1' or redis.call('HGET', KEYS[1], 'av') ~= ARGV[5] then

@@ -4,6 +4,8 @@ import com.xyzw.helper.config.XyzwSecurityProperties;
 import com.xyzw.helper.mapper.RoleMapper;
 import com.xyzw.helper.mapper.UserMapper;
 import com.xyzw.helper.mapper.UserRoleMapper;
+import com.xyzw.helper.metrics.XyzwMetrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import com.xyzw.helper.model.dto.AuthPayload;
 import com.xyzw.helper.model.dto.PasswordChangeRequest;
 import com.xyzw.helper.model.entity.UserEntity;
@@ -59,7 +61,8 @@ class AuthServiceTest {
     @BeforeEach
     void setUp() {
         authService = new AuthService(userMapper, userRoleMapper, roleMapper, userRepository,
-                sessionStore, rateLimiter, jwtTokenProvider, properties, passwordEncoder, false, auditRecorder);
+                sessionStore, rateLimiter, jwtTokenProvider, properties, passwordEncoder, false, auditRecorder,
+                new XyzwMetrics(new SimpleMeterRegistry()));
         principal = new AuthPrincipal(userId, RefreshToken.generate().sid(), List.of("ROLE_USER"));
         user = new UserEntity();
         user.setId(userId);

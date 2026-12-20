@@ -8,6 +8,19 @@ const USER = {
 }
 
 const ok = (data: unknown) => ({ code: 'OK', message: '成功', data, requestId: 'e2e' })
+const EMPTY_DASHBOARD = {
+  activeTokens: 0,
+  expiredTokens: 0,
+  revokedTokens: 0,
+  totalTokens: 0,
+  enabledSchedules: 0,
+  totalSchedules: 0,
+  last24Hours: { total: 0, succeeded: 0, failed: 0, timeout: 0, canceled: 0, pendingOrRunning: 0 },
+  last7Days: [],
+  recentRuns: [],
+  unknownSteps: 0,
+  unknownRuns: 0,
+}
 
 interface MockToken {
   id: string
@@ -18,8 +31,8 @@ interface MockToken {
   lastUsedAt: string | null
 }
 
-async function installTokenVaultMock(context: BrowserContext) {
-  const tokens: MockToken[] = []
+async function installTokenVaultMock(context: BrowserContext, initialTokens: MockToken[] = []) {
+  const tokens: MockToken[] = [...initialTokens]
   const groups: Array<{ id: string; name: string; tokenIds: string[] }> = []
   let pollStep = 0
   const sessionId = '11111111-1111-1111-1111-111111111111'
@@ -31,8 +44,11 @@ async function installTokenVaultMock(context: BrowserContext) {
   await context.route('**/api/v1/auth/refresh', (route) =>
     route.fulfill({ json: ok({ accessToken: 'e2e-access-token', expiresIn: 900, user: USER }) }),
   )
-  await context.route('**/api/v1/task-templates', (route) => route.fulfill({ json: ok([]) }))
-  await context.route('**/api/v1/scheduled-tasks', (route) => route.fulfill({ json: ok([]) }))
+  await context.route(/\/api\/v1\/task-templates(\?.*)?$/, (route) => route.fulfill({ json: ok([]) }))
+  await context.route(/\/api\/v1\/scheduled-tasks(\?.*)?$/, (route) => route.fulfill({ json: ok([]) }))
+  await context.route('**/api/v1/dashboard/overview', (route) =>
+    route.fulfill({ json: ok(EMPTY_DASHBOARD) }),
+  )
 
   await context.route('**/api/v1/game-tokens', async (route) => {
     if (route.request().method() === 'GET') {
@@ -138,7 +154,17 @@ async function installTokenVaultMock(context: BrowserContext) {
 
   await context.route(`**/api/v1/game-tokens/wechat-qr/sessions/${sessionId}/confirm`, async (route) => {
     const body = route.request().postDataJSON() as {
+      targetTokenId?: string
       selections: Array<{ roleId: string; serverId: number; accountName: string }>
+    }
+    if (body.targetTokenId) {
+      const renewed = tokens.find((token) => token.id === body.targetTokenId)
+      if (renewed) {
+        renewed.status = 'ACTIVE'
+        renewed.maskedHint = 'REN****VED'
+      }
+      await route.fulfill({ json: ok(renewed ? [renewed] : []) })
+      return
     }
     const created: MockToken[] = body.selections.map((sel, idx) => ({
       id: `33333333-3333-3333-3333-33333333333${idx}`,
@@ -227,4 +253,36 @@ test('控制台主布局、深色主题与微信扫码导入/分组/揭示/删�
   const persisted = await page.evaluate(() => JSON.stringify(localStorage) + JSON.stringify(sessionStorage))
   expect(persisted).not.toContain(rawSecret)
   expect(persisted).not.toContain('e2e-access-token')
+})
+
+
+test('过期 Token 通过同一微信扫码弹窗原地续期并保留账号摘要', async ({ context }) => {
+  const expiredToken: MockToken = {
+    id: '44444444-4444-4444-4444-444444444444',
+    platform: 'wechat',
+    accountName: '过期测试号',
+    maskedHint: 'EXP****RED',
+    status: 'EXPIRED',
+    lastUsedAt: '2026-12-19T08:00:00Z',
+  }
+  await installTokenVaultMock(context, [expiredToken])
+  const page = await context.newPage()
+  await page.goto('/tokens')
+
+  await expect(page.getByText('过期测试号', { exact: true })).toBeVisible()
+  await expect(page.getByText('已过期', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: /微信扫码续期/ }).first().click()
+  await expect(page.getByText('微信扫码续期', { exact: true }).first()).toBeVisible()
+
+  await expect(page.getByText(/扫码成功/)).toBeVisible({ timeout: 10_000 })
+  await expect(page.getByText('咸鱼大侠', { exact: true })).toBeVisible()
+  await page.getByText('咸鱼大侠', { exact: true }).click()
+  await expect(page.getByRole('button', { name: '确认续期' })).toBeEnabled()
+  await page.getByRole('button', { name: '确认续期' }).click()
+
+  await expect(page.getByText('微信扫码续期完成')).toBeVisible()
+  await expect(page.getByText('过期测试号', { exact: true })).toBeVisible()
+  await expect(page.getByText('活跃', { exact: true })).toBeVisible()
+  await expect(page.getByText('REN****VED', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: /微信扫码续期/ })).toHaveCount(0)
 })

@@ -42,6 +42,16 @@ public class RedisConfig {
         return script("rate_limit");
     }
 
+    @Bean
+    public DefaultRedisScript<Long> accountLockRenewScript() {
+        return script("account_lock_renew");
+    }
+
+    @Bean
+    public DefaultRedisScript<Long> accountLockReleaseScript() {
+        return script("account_lock_release");
+    }
+
     private DefaultRedisScript<Long> script(String name) {
         DefaultRedisScript<Long> script = new DefaultRedisScript<>();
         script.setLocation(new ClassPathResource("redis/" + name + ".lua"));

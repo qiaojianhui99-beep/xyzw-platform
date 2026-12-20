@@ -13,6 +13,7 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.HttpMediaTypeNotAcceptableException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
@@ -99,6 +100,15 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<Void>> onAny(Exception e) {
         log.error("unhandled exception", e);
         return failure(ErrorCode.INTERNAL_ERROR);
+    }
+
+    /**
+     * 浏览器关闭页面/SSE 心跳写入遇到 Broken pipe 时，Servlet 容器会再次以异常通知派发；
+     * 响应已不可用且重试无意义，留空返回表示已处理，避免 ERROR 日志与 JSON 写入异常。
+     */
+    @ExceptionHandler(AsyncRequestNotUsableException.class)
+    public void onClientDisconnected(AsyncRequestNotUsableException ignored) {
+        log.debug("client disconnected before response completed");
     }
 
     private ResponseEntity<ApiResponse<Void>> failure(ErrorCode errorCode) {

@@ -226,6 +226,134 @@ class WechatQrApiIntegrationTest {
     }
 
     @Test
+    void expiredTokenScanRenewsCredentialInPlaceAndPreservesBindings() throws Exception {
+        UserEntity alice = createUser("alice_renew");
+        UUID tokenId = UUID.randomUUID();
+        byte[] oldCipher = tokenCipher.encrypt(alice.getId(), tokenId, "credential",
+                "old-credential-secret".getBytes(StandardCharsets.UTF_8));
+        jdbc.update("""
+                INSERT INTO game_tokens (id, user_id, platform, account_name, credential,
+                    credential_fingerprint, masked_hint, status)
+                VALUES (?, ?, 'wechat', '旧账号', ?, ?, 'old****ret', 'EXPIRED')
+                """, tokenId, alice.getId(), oldCipher, "a".repeat(64));
+        jdbc.update("INSERT INTO game_roles (id, token_id, role_key, nickname, server) "
+                + "VALUES (?, ?, 'role-renew', '旧角色', '100服')", UUID.randomUUID(), tokenId);
+        UUID groupId = UUID.randomUUID();
+        jdbc.update("INSERT INTO token_groups (id, user_id, name) VALUES (?, ?, '续期分组')",
+                groupId, alice.getId());
+        jdbc.update("INSERT INTO token_group_members (group_id, token_id, user_id) VALUES (?, ?, ?)",
+                groupId, tokenId, alice.getId());
+        UUID templateId = UUID.randomUUID();
+        jdbc.update("INSERT INTO task_templates (id, user_id, name, kind, config) "
+                + "VALUES (?, ?, '续期计划模板', 'mock', '{}'::jsonb)", templateId, alice.getId());
+        UUID taskId = UUID.randomUUID();
+        jdbc.update("INSERT INTO scheduled_tasks (id, user_id, template_id, cron) "
+                + "VALUES (?, ?, ?, '0 0 12 * * *')", taskId, alice.getId(), templateId);
+        jdbc.update("INSERT INTO scheduled_task_targets (task_id, token_id, user_id) VALUES (?, ?, ?)",
+                taskId, tokenId, alice.getId());
+
+        String newSecret = "new-role-auth-secret-456";
+        when(gateway.fetchQrCode()).thenReturn(
+                new WechatGameGateway.QrFetchResult("wx-uuid-renew", "data:image/png;base64,AAA="));
+        when(gateway.pollQrStatus("wx-uuid-renew", null))
+                .thenReturn(new WechatGameGateway.QrPollResult(
+                        WechatGameGateway.PollStatus.CONFIRMED, "wx-renew-code", "续期微信"));
+        when(gateway.loginHortor("wx-renew-code")).thenReturn(Map.of("uid", "u-renew"));
+        when(gateway.fetchServerRoles(any())).thenReturn(List.of(
+                new WechatGameGateway.WechatGameRole("role-renew", 1000127L, 100L, 1, "100服", "旧角色", 999L)));
+        when(gateway.exchangeRoleAuth(any())).thenReturn(Map.of("token", newSecret, "roleId", "role-renew"));
+
+        MvcResult created = mvc.perform(post("/api/v1/game-tokens/wechat-qr/sessions")
+                        .header(AUTH, bearer(alice)))
+                .andExpect(status().isOk())
+                .andReturn();
+        UUID sessionId = UUID.fromString(mapper.readTree(created.getResponse().getContentAsString())
+                .get("data").get("sessionId").asString());
+        mvc.perform(get("/api/v1/game-tokens/wechat-qr/sessions/" + sessionId)
+                        .header(AUTH, bearer(alice)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CONFIRMED"));
+
+        mvc.perform(post("/api/v1/game-tokens/wechat-qr/sessions/" + sessionId + "/confirm")
+                        .header(AUTH, bearer(alice)).contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"targetTokenId":"%s","selections":[{"roleId":"role-renew","serverId":1000127,"accountName":"任意输入名"}]}
+                                """.formatted(tokenId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].id").value(tokenId.toString()))
+                .andExpect(jsonPath("$.data[0].accountName").value("旧账号"))
+                .andExpect(jsonPath("$.data[0].status").value("ACTIVE"))
+                .andExpect(content().string(not(containsString(newSecret))));
+
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM game_tokens", Integer.class));
+        assertEquals("ACTIVE", jdbc.queryForObject(
+                "SELECT status FROM game_tokens WHERE id = ?", String.class, tokenId));
+        byte[] renewedCipher = jdbc.queryForObject(
+                "SELECT credential FROM game_tokens WHERE id = ?", byte[].class, tokenId);
+        String renewed = new String(tokenCipher.decrypt(alice.getId(), tokenId, "credential", renewedCipher),
+                StandardCharsets.UTF_8);
+        assertTrue(renewed.contains(newSecret));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT count(*) FROM token_group_members WHERE token_id = ?", Integer.class, tokenId));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT count(*) FROM scheduled_task_targets WHERE token_id = ?", Integer.class, tokenId));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT count(*) FROM game_roles WHERE token_id = ? AND role_key = 'role-renew' AND server = '100服'",
+                Integer.class, tokenId));
+        String detail = jdbc.queryForObject(
+                "SELECT detail::text FROM audit_logs WHERE action = 'TOKEN_CREDENTIAL_ROTATED' AND target_id = ?",
+                String.class, tokenId.toString());
+        assertTrue(detail.contains("wechat_qr") && detail.contains("role-renew") && detail.contains("100服"));
+        assertFalse(detail.contains(newSecret));
+        assertNull(redis.opsForValue().get("wxqr:session:" + sessionId));
+    }
+
+    @Test
+    void activeOrRevokedTargetTokenCannotBeRenewedAndWrongRoleIsRejected() throws Exception {
+        UserEntity alice = createUser("alice_renew_reject");
+        UUID tokenId = UUID.randomUUID();
+        byte[] cipher = tokenCipher.encrypt(alice.getId(), tokenId, "credential",
+                "active-secret".getBytes(StandardCharsets.UTF_8));
+        jdbc.update("""
+                INSERT INTO game_tokens (id, user_id, platform, account_name, credential,
+                    credential_fingerprint, masked_hint, status)
+                VALUES (?, ?, 'wechat', '活跃账号', ?, ?, 'act****ret', 'ACTIVE')
+                """, tokenId, alice.getId(), cipher, "b".repeat(64));
+        jdbc.update("INSERT INTO game_roles (id, token_id, role_key, nickname, server) "
+                + "VALUES (?, ?, 'role-reject', '角色', '100服')", UUID.randomUUID(), tokenId);
+        when(gateway.fetchQrCode()).thenReturn(
+                new WechatGameGateway.QrFetchResult("wx-uuid-reject", "data:image/png;base64,AAA="));
+        when(gateway.pollQrStatus("wx-uuid-reject", null))
+                .thenReturn(new WechatGameGateway.QrPollResult(
+                        WechatGameGateway.PollStatus.CONFIRMED, "wx-reject-code", "拒绝测试"));
+        when(gateway.loginHortor("wx-reject-code")).thenReturn(Map.of("uid", "u-reject"));
+        when(gateway.fetchServerRoles(any())).thenReturn(List.of(
+                new WechatGameGateway.WechatGameRole("role-reject", 1000127L, 100L, 1, "100服", "角色", 1L)));
+        when(gateway.exchangeRoleAuth(any())).thenReturn(Map.of("token", "should-not-rotate"));
+
+        MvcResult created = mvc.perform(post("/api/v1/game-tokens/wechat-qr/sessions")
+                        .header(AUTH, bearer(alice)))
+                .andExpect(status().isOk())
+                .andReturn();
+        UUID sessionId = UUID.fromString(mapper.readTree(created.getResponse().getContentAsString())
+                .get("data").get("sessionId").asString());
+        mvc.perform(get("/api/v1/game-tokens/wechat-qr/sessions/" + sessionId)
+                        .header(AUTH, bearer(alice)))
+                .andExpect(status().isOk());
+
+        mvc.perform(post("/api/v1/game-tokens/wechat-qr/sessions/" + sessionId + "/confirm")
+                        .header(AUTH, bearer(alice)).contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"targetTokenId":"%s","selections":[{"roleId":"role-reject","serverId":1000127,"accountName":"任意"}]}
+                                """.formatted(tokenId)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("TOKEN_RENEWAL_NOT_ALLOWED"));
+        assertEquals("ACTIVE", jdbc.queryForObject(
+                "SELECT status FROM game_tokens WHERE id = ?", String.class, tokenId));
+    }
+
+    @Test
     void sessionIsIsolatedPerUserAndSupportsExpireAndCancel() throws Exception {
         UserEntity alice = createUser("alice");
         UserEntity bob = createUser("bob");

@@ -40,6 +40,7 @@ public enum ErrorCode {
     USERNAME_TAKEN(HttpStatusHolder.CONFLICT, "用户名已被占用"),
     TOKEN_NOT_FOUND(HttpStatusHolder.NOT_FOUND, "Token 不存在"),
     TOKEN_DUPLICATE(HttpStatusHolder.CONFLICT, "Token 已存在，请勿重复导入"),
+    TOKEN_RENEWAL_NOT_ALLOWED(HttpStatusHolder.CONFLICT, "仅已过期 Token 支持微信扫码续期"),
     TOKEN_REVEAL_RATE_LIMITED(HttpStatusHolder.TOO_MANY_REQUESTS, "明文查看过于频繁"),
     TOKEN_GROUP_NOT_FOUND(HttpStatusHolder.NOT_FOUND, "Token 分组不存在"),
     TOKEN_GROUP_NAME_TAKEN(HttpStatusHolder.CONFLICT, "分组名称已存在"),

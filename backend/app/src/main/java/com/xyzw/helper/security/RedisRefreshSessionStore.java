@@ -76,7 +76,12 @@ public class RedisRefreshSessionStore {
         if (result > 0) {
             return new Rotation(RotationStatus.OK, result);
         }
-        return new Rotation(result == -2 ? RotationStatus.REVOKED : RotationStatus.INVALID, 0);
+        RotationStatus status = switch ((int) result) {
+            case -2 -> RotationStatus.REVOKED;
+            case -3 -> RotationStatus.REPLAY;
+            default -> RotationStatus.INVALID;
+        };
+        return new Rotation(status, 0);
     }
 
     /** Cookie 退出：必须持有当前 secret；错误 secret 不得删除会话。 */
@@ -120,7 +125,7 @@ public class RedisRefreshSessionStore {
         Assert.isTrue(sid != null && SID.matcher(sid).matches(), "Invalid session identifier");
     }
 
-    public enum RotationStatus { OK, INVALID, REVOKED }
+    public enum RotationStatus { OK, INVALID, REVOKED, REPLAY }
 
     public record Rotation(RotationStatus status, long ttlMillis) {}
 
