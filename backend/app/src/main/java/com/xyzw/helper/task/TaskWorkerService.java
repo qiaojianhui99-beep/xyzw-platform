@@ -6,6 +6,8 @@ import com.xyzw.helper.mapper.ScheduledTaskRunMapper;
 import com.xyzw.helper.mapper.ScheduledTaskTargetMapper;
 import com.xyzw.helper.mapper.TaskRunStepMapper;
 import com.xyzw.helper.mapper.TaskTemplateMapper;
+import com.xyzw.helper.metrics.XyzwMetrics;
+import com.xyzw.helper.notification.NotificationEventService;
 import com.xyzw.helper.model.entity.ScheduledTaskEntity;
 import com.xyzw.helper.model.entity.ScheduledTaskRunEntity;
 import com.xyzw.helper.model.entity.TaskRunStepEntity;
@@ -50,12 +52,17 @@ public class TaskWorkerService {
     private final ObjectMapper objectMapper;
     private final TaskWorkerProperties properties;
     private final GameSessionManager gameSessionManager;
+    private final RedisAccountLockService accountLockService;
+    private final XyzwMetrics metrics;
+    private final NotificationEventService notificationEventService;
 
     public TaskWorkerService(ScheduledTaskRunMapper runMapper, ScheduledTaskMapper taskMapper,
                              TaskTemplateMapper templateMapper, ScheduledTaskTargetMapper targetMapper,
                              TaskRunStepMapper stepMapper, TaskLogWriter logWriter,
                              StepExecutor stepExecutor, ObjectMapper objectMapper,
-                             TaskWorkerProperties properties, GameSessionManager gameSessionManager) {
+                             TaskWorkerProperties properties, GameSessionManager gameSessionManager,
+                             RedisAccountLockService accountLockService, XyzwMetrics metrics,
+                             NotificationEventService notificationEventService) {
         this.runMapper = runMapper;
         this.taskMapper = taskMapper;
         this.templateMapper = templateMapper;
@@ -66,6 +73,9 @@ public class TaskWorkerService {
         this.objectMapper = objectMapper;
         this.properties = properties;
         this.gameSessionManager = gameSessionManager;
+        this.accountLockService = accountLockService;
+        this.metrics = metrics;
+        this.notificationEventService = notificationEventService;
     }
 
     /** 事务内领取下一条到期的 PENDING Run：SELECT ... FOR UPDATE SKIP LOCKED + PENDING → RUNNING。 */
@@ -105,7 +115,8 @@ public class TaskWorkerService {
                 finishOwned(runId, workerId, "FAILED");
                 return;
             }
-            TaskTemplateEntity template = templateMapper.findOwnedById(task.getTemplateId(), task.getUserId());
+            // 允许已完成软删除的模板：已生成/运行中的 Run 仍需按其快照收尾并保留历史。
+            TaskTemplateEntity template = templateMapper.findById(task.getTemplateId());
             if (template == null) {
                 logWriter.append(runId, "ERROR", "Task template no longer exists");
                 finishOwned(runId, workerId, "FAILED");
@@ -124,7 +135,19 @@ public class TaskWorkerService {
                     + " (steps=" + plan.size() + ", targets=" + targetTokenIds.size() + ")");
 
             Map<Integer, TaskRunStepEntity> stepByNo = ensureSteps(runId, plan);
-            try (GameSessionManager.RunSessionScope sessionScope = gameSessionManager.openScope(task.getUserId())) {
+            RedisAccountLockService.AcquiredLocks accountLocks;
+            try {
+                accountLocks = accountLockService.acquire(runId, workerId, targetTokenIds,
+                        () -> isLeaseHeld(runId, workerId, leaseActive));
+            } catch (RunCanceledException e) {
+                handleInactiveRun(runId, workerId);
+                return;
+            } catch (AccountLockException e) {
+                failBeforeGameExecution(runId, workerId, plan, stepByNo, e);
+                return;
+            }
+            try (accountLocks;
+                 GameSessionManager.RunSessionScope sessionScope = gameSessionManager.openScope(task.getUserId())) {
                 for (int i = 0; i < plan.size(); i++) {
                     int stepNo = i + 1;
                     StepDefinition definition = plan.get(i);
@@ -149,7 +172,8 @@ public class TaskWorkerService {
 
                     StepContext context = new StepContext(
                             runId, task.getId(), task.getUserId(), stepNo, definition.name(),
-                            leaseActive::get, targetTokenIds, sessionScope,
+                            () -> leaseActive.get() && accountLocks.isHeld(),
+                            targetTokenIds, sessionScope,
                             (level, msg) -> logWriter.append(runId, level, msg));
                     try {
                         String summary = stepExecutor.execute(context, definition);
@@ -157,19 +181,28 @@ public class TaskWorkerService {
                         logWriter.append(runId, "INFO", "Step " + stepNo + " (" + definition.name() + ") succeeded: "
                                 + summary);
                     } catch (RunCanceledException e) {
+                        if (!accountLocks.isHeld()) {
+                            writeStepResult(step, "FAILED", stepNo, definition.name(), "ACCOUNT_LOCK_LOST");
+                            logWriter.append(runId, "ERROR", "Step " + stepNo + " (" + definition.name()
+                                    + ") failed: ACCOUNT_LOCK_LOST");
+                            finishOwned(runId, workerId, "FAILED");
+                            return;
+                        }
                         if (step != null) {
                             writeStepResult(step, "CANCELED", stepNo, definition.name());
                         }
                         handleInactiveRun(runId, workerId);
                         return;
                     } catch (StepUnknownResultException e) {
+                        metrics.recordStepUnknown(definition.name(), 1);
                         writeStepResult(step, "UNKNOWN", stepNo, definition.name());
+                        notificationEventService.enqueueStepUnknown(runId, stepNo, definition.name());
                         logWriter.append(runId, "WARN", "Step " + stepNo + " (" + definition.name()
                                 + ") result UNKNOWN; not retrying: " + e.getMessage());
                         finishOwned(runId, workerId, "FAILED");
                         return;
                     } catch (StepExecutionException e) {
-                        writeStepResult(step, "FAILED", stepNo, definition.name());
+                        writeStepResult(step, "FAILED", stepNo, definition.name(), e.errorCode());
                         logWriter.append(runId, "ERROR", "Step " + stepNo + " (" + definition.name()
                                 + ") failed: " + e.getMessage());
                         finishOwned(runId, workerId, "FAILED");
@@ -181,6 +214,11 @@ public class TaskWorkerService {
                         finishOwned(runId, workerId, "FAILED");
                         return;
                     }
+                }
+                if (!accountLocks.isHeld()) {
+                    logWriter.append(runId, "ERROR", "Run failed: ACCOUNT_LOCK_LOST");
+                    finishOwned(runId, workerId, "FAILED");
+                    return;
                 }
             }
 
@@ -209,7 +247,14 @@ public class TaskWorkerService {
         List<ScheduledTaskRunEntity> expired = runMapper.lockExpiredRunning(now);
         int reclaimed = 0;
         for (ScheduledTaskRunEntity run : expired) {
+            List<TaskRunStepEntity> steps = stepMapper.findByRunId(run.getId());
             if (runMapper.timeout(run.getId()) == 1) {
+                for (TaskRunStepEntity step : steps) {
+                    if ("RUNNING".equals(step.getStatus())) {
+                        metrics.recordStepUnknown(step.getName(), 1);
+                        notificationEventService.enqueueStepUnknown(run.getId(), step.getStepNo(), step.getName());
+                    }
+                }
                 stepMapper.markRunningStepsUnknown(run.getId());
                 logWriter.append(run.getId(), "WARN",
                         "Run lease expired; marked TIMEOUT and running step UNKNOWN");
@@ -243,6 +288,22 @@ public class TaskWorkerService {
         }
     }
 
+    private void failBeforeGameExecution(UUID runId, String workerId, List<StepDefinition> plan,
+                                         Map<Integer, TaskRunStepEntity> stepByNo,
+                                         AccountLockException error) {
+        logWriter.append(runId, "ERROR", "Run failed before game execution: "
+                + error.errorCode() + " " + error.getMessage());
+        for (int i = 0; i < plan.size(); i++) {
+            TaskRunStepEntity step = stepByNo.get(i + 1);
+            if (step == null || "SUCCEEDED".equals(step.getStatus())) {
+                continue;
+            }
+            writeStepResult(step, "FAILED", i + 1, plan.get(i).name(), error.errorCode());
+            break;
+        }
+        finishOwned(runId, workerId, "FAILED");
+    }
+
     private Map<Integer, TaskRunStepEntity> ensureSteps(UUID runId, List<StepDefinition> plan) {
         for (int i = 0; i < plan.size(); i++) {
             stepMapper.insertStepIfAbsent(UUID.randomUUID(), runId, i + 1, plan.get(i).name());
@@ -255,6 +316,11 @@ public class TaskWorkerService {
     }
 
     private void writeStepResult(TaskRunStepEntity step, String status, int stepNo, String name) {
+        writeStepResult(step, status, stepNo, name, null);
+    }
+
+    private void writeStepResult(TaskRunStepEntity step, String status, int stepNo, String name,
+                                 String errorType) {
         if (step == null) {
             return;
         }
@@ -262,6 +328,9 @@ public class TaskWorkerService {
         checkpoint.put("stepNo", stepNo);
         checkpoint.put("name", name);
         checkpoint.put("status", status);
+        if (errorType != null && !errorType.isBlank()) {
+            checkpoint.put("errorType", errorType);
+        }
         checkpoint.put("finishedAt", Instant.now().toString());
         try {
             stepMapper.updateStatusAndCheckpoint(step.getId(), status,
@@ -272,7 +341,10 @@ public class TaskWorkerService {
     }
 
     private void finishOwned(UUID runId, String workerId, String status) {
-        runMapper.finishOwned(runId, workerId, status);
+        int updated = runMapper.finishOwned(runId, workerId, status);
+        if (updated == 1 && "FAILED".equals(status)) {
+            notificationEventService.enqueueRunFailed(runId);
+        }
     }
 
     private ScheduledExecutorService startLeaseRenewer(UUID runId, String workerId, AtomicBoolean leaseActive) {

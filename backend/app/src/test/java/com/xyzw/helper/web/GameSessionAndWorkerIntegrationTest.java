@@ -16,6 +16,7 @@ import com.xyzw.helper.model.entity.UserEntity;
 import com.xyzw.helper.security.JwtTokenProvider;
 import com.xyzw.helper.security.RefreshToken;
 import com.xyzw.helper.security.TokenCipher;
+import com.xyzw.helper.service.TokenExpiryService;
 import com.xyzw.helper.task.TaskWorkerService;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -137,6 +138,7 @@ class GameSessionAndWorkerIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired StringRedisTemplate redis;
     @Autowired TaskWorkerService workerService;
+    @Autowired TokenExpiryService tokenExpiryService;
     @Autowired ScheduledTaskRunMapper runMapper;
     @Autowired TaskRunStepMapper stepMapper;
     @Autowired TaskLogMapper logMapper;
@@ -284,6 +286,45 @@ class GameSessionAndWorkerIntegrationTest {
                 .map(TaskLogEntity::getMessage).reduce("", (a, b) -> a + "\n" + b);
         assertTrue(allLogs.contains("200760") && allLogs.contains("重新登录"), allLogs);
         assertFalse(allLogs.contains("wx-fatal-secret-token-112233"));
+        assertEquals("EXPIRED", jdbc.queryForObject(
+                "SELECT status FROM game_tokens WHERE id = ?", String.class, tokenId));
+        Integer expiredAudits = jdbc.queryForObject(
+                "SELECT count(*) FROM audit_logs WHERE action = 'TOKEN_EXPIRED' AND target_id = ?",
+                Integer.class, tokenId.toString());
+        assertEquals(1, expiredAudits, "只有 ACTIVE→EXPIRED 成功更新时写一次审计");
+        String expiredDetail = jdbc.queryForObject(
+                "SELECT detail::text FROM audit_logs WHERE action = 'TOKEN_EXPIRED' AND target_id = ?",
+                String.class, tokenId.toString());
+        assertTrue(expiredDetail.contains("game_command") && expiredDetail.contains("200760")
+                && expiredDetail.contains("store_purchase"));
+        assertFalse(expiredDetail.contains("wx-fatal-secret-token-112233"));
+        assertFalse(tokenExpiryService.markExpired(alice.getId(), tokenId,
+                TokenExpiryService.SOURCE_GAME_COMMAND, "store_purchase", "200760"));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT count(*) FROM audit_logs WHERE action = 'TOKEN_EXPIRED' AND target_id = ?",
+                Integer.class, tokenId.toString()));
+    }
+
+    @Test
+    void fatalWebSocketCloseMarksTokenExpiredButPreservesUnknownStepSemantics() throws Exception {
+        UserEntity alice = createUser("alice_fatal_close");
+        UUID tokenId = insertEncryptedToken(alice, "断连过期号",
+                "{\"token\":\"wx-fatal-close-secret-778899\"}");
+        wsServer.fatalCloseOnCmd = "role_getroleinfo";
+        UUID templateId = createTemplate(alice, "角色同步断连", "role_sync", "{}");
+        UUID taskId = createTask(alice, templateId, "0 0 10 * * *", tokenId);
+        UUID runId = triggerRun(alice, taskId);
+
+        assertTrue(workerService.runOnce("worker-game-fatal-close"));
+        assertEquals("FAILED", runMapper.findById(runId).getStatus());
+        assertEquals("UNKNOWN", stepMapper.findByRunId(runId).get(0).getStatus());
+        assertEquals("EXPIRED", jdbc.queryForObject(
+                "SELECT status FROM game_tokens WHERE id = ?", String.class, tokenId));
+        String detail = jdbc.queryForObject(
+                "SELECT detail::text FROM audit_logs WHERE action = 'TOKEN_EXPIRED' AND target_id = ?",
+                String.class, tokenId.toString());
+        assertTrue(detail.contains("game_ws_close"));
+        assertFalse(detail.contains("wx-fatal-close-secret-778899"));
     }
 
     @Test
@@ -1758,6 +1799,7 @@ class GameSessionAndWorkerIntegrationTest {
         final Queue<Map<String, Object>> roleSnapshots = new ConcurrentLinkedQueue<>();
         final Map<Integer, Integer> saveteamErrorByTeamId = new ConcurrentHashMap<>();
         volatile String dropResponseForCmd = null;
+        volatile String fatalCloseOnCmd = null;
         volatile int dropSaveteamOnCall = 0;
         volatile Consumer<String> commandHook = null;
         volatile String lastHandshakePath = "";
@@ -1797,6 +1839,7 @@ class GameSessionAndWorkerIntegrationTest {
             roleSnapshots.clear();
             saveteamErrorByTeamId.clear();
             dropResponseForCmd = null;
+            fatalCloseOnCmd = null;
             dropSaveteamOnCall = 0;
             saveteamCalls.set(0);
             commandHook = null;
@@ -1926,6 +1969,15 @@ class GameSessionAndWorkerIntegrationTest {
                 hook.accept(cmd);
             }
 
+            if (cmd != null && cmd.equals(fatalCloseOnCmd)) {
+                byte[] closeReason = "token expired".getBytes(StandardCharsets.UTF_8);
+                byte[] payload = new byte[closeReason.length + 2];
+                payload[0] = (byte) (4001 >>> 8);
+                payload[1] = (byte) 4001;
+                System.arraycopy(closeReason, 0, payload, 2, closeReason.length);
+                writeFrame(out, 8, payload, true);
+                throw new IOException("fatal test close");
+            }
             Integer forcedError = errorCodeByCmd.get(cmd);
             if (forcedError != null) {
                 sendResponse(out, cmd + "resp", req.seq(), nextSeq, nowMs, forcedError, Map.of(), false);

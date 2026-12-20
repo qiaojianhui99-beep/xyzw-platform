@@ -4,6 +4,7 @@ import com.xyzw.helper.integration.game.GameCommandFailedException;
 import com.xyzw.helper.integration.game.GameCommandResult;
 import com.xyzw.helper.integration.game.GameCommandUncertainException;
 import com.xyzw.helper.integration.game.GameErrorCodes;
+import com.xyzw.helper.service.TokenExpiryService;
 import com.xyzw.helper.integration.game.GameSession;
 import com.xyzw.helper.integration.game.GameSessionManager;
 import com.xyzw.helper.integration.game.OfficialConfigCache;
@@ -24,7 +25,7 @@ import java.util.UUID;
 /**
  * 真实游戏业务步骤执行器：
  * - 支持通用单命令（type = game / game_cmd）与高频预设业务动作（type = game_action）；
- * - 日常闭环只以服务器快照为进度真相源，官方 config.json 只作为不可变配置缓存；
+ * - 日常闭环只以服务器快照为进度真相源，官方配置资源只作为不可变配置缓存；
  * - 凭据仅在 GameSessionManager 内部经 TokenCipher 解密使用，日志只输出账号名、命令名与脱敏摘要；
  * - 遇到 GameCommandUncertainException 立即转抛 StepUnknownResultException（UNKNOWN 不重发）。
  */
@@ -46,10 +47,13 @@ public class GameActionExecutor {
 
     private final GameSessionManager sessionManager;
     private final OfficialConfigCache officialConfigCache;
+    private final TokenExpiryService tokenExpiryService;
 
-    public GameActionExecutor(GameSessionManager sessionManager, OfficialConfigCache officialConfigCache) {
+    public GameActionExecutor(GameSessionManager sessionManager, OfficialConfigCache officialConfigCache,
+                              TokenExpiryService tokenExpiryService) {
         this.sessionManager = sessionManager;
         this.officialConfigCache = officialConfigCache;
+        this.tokenExpiryService = tokenExpiryService;
     }
 
     public String executeCommandStep(StepContext context, StepDefinition step) {
@@ -1121,6 +1125,7 @@ public class GameActionExecutor {
             throw new StepExecutionException("[" + account.accountName()
                     + "] 服务器未提供有效的官方任务配置版本，停止日常补差");
         }
+        context.log("INFO", "[" + account.accountName() + "] 官方任务配置版本 version=" + version);
         try {
             OfficialGameConfig config = officialConfigCache.get(version);
             context.log("INFO", "[" + account.accountName() + "] 官方任务配置就绪 version=" + version
@@ -1549,6 +1554,9 @@ public class GameActionExecutor {
             throw new StepUnknownResultException("[" + account.accountName() + "] " + e.getMessage());
         } catch (GameCommandFailedException e) {
             Integer code = e.serverCode();
+            if (code != null && GameErrorCodes.isSessionFatalCode(code)) {
+                markExpired(account, cmd, code);
+            }
             if (code != null && !GameErrorCodes.isSessionFatalCode(code)
                     && (allowCodes.contains(code)
                     || (allowDefaultIdempotent && GameErrorCodes.isIdempotentSkipCode(code)))) {
@@ -1587,6 +1595,9 @@ public class GameActionExecutor {
             throw new StepUnknownResultException("[" + account.accountName() + "] " + e.getMessage());
         } catch (GameCommandFailedException e) {
             Integer code = e.serverCode();
+            if (code != null && GameErrorCodes.isSessionFatalCode(code)) {
+                markExpired(account, cmd, code);
+            }
             if (code == null || GameErrorCodes.isSessionFatalCode(code)) {
                 throw new StepExecutionException("[" + account.accountName() + "] " + cmd
                         + " 失败: " + e.getMessage());
@@ -1611,6 +1622,15 @@ public class GameActionExecutor {
                     + " 操作太快(200400)，退避重试 " + (retry + 1) + "/3");
             long delay = Math.max(250L, Math.min(1500L, sessionManager.commandDelayMs())) * (retry + 1);
             context.sleep(delay);
+        }
+    }
+
+    private void markExpired(GameSessionManager.AccountSession account, String cmd, int code) {
+        try {
+            tokenExpiryService.markExpired(account.userId(), account.tokenId(),
+                    TokenExpiryService.SOURCE_GAME_COMMAND, cmd, String.valueOf(code));
+        } catch (RuntimeException e) {
+            // 不改变原有游戏失败/UNKNOWN 语义，也不在日志中输出凭据或完整响应。
         }
     }
 
@@ -1808,6 +1828,9 @@ public class GameActionExecutor {
             } catch (GameCommandFailedException e) {
                 restoreStatus = RestoreStatus.FAILED;
                 Integer code = e.serverCode();
+                if (code != null && GameErrorCodes.isSessionFatalCode(code)) {
+                    markExpired(account, "presetteam_saveteam", code);
+                }
                 context.log("WARN", "[" + account.accountName() + "] " + purpose
                         + "阵容恢复失败 formationRestore=failed code=" + (code == null ? "unknown" : code)
                         + " originalTeamId=" + originalTeamId);

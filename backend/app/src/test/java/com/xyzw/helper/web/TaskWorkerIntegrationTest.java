@@ -39,6 +39,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -116,6 +117,16 @@ class TaskWorkerIntegrationTest {
                 Integer.class, taskId);
         assertEquals(first, pending);
 
+        MvcResult listResult = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .get("/api/v1/scheduled-tasks").header(AUTH, bearer(alice)))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode view = mapper.readTree(listResult.getResponse().getContentAsString()).get("data").get(0);
+        assertEquals("Asia/Shanghai", view.get("cronZone").asString());
+        assertEquals(3, view.get("nextRunTimes").size());
+        assertTrue(view.get("nextRunTimes").get(0).asString().endsWith("+08:00"),
+                "计划预览应返回配置时区的绝对时刻");
+
         // 暂停后不再生成
         mvc.perform(post("/api/v1/scheduled-tasks/" + taskId + "/pause").header(AUTH, bearer(alice)))
                 .andExpect(status().isOk());
@@ -124,6 +135,38 @@ class TaskWorkerIntegrationTest {
         jdbc.update("UPDATE scheduled_task_runs SET status = 'CANCELED', finished_at = now() WHERE task_id = ?",
                 taskId);
         assertEquals(0, schedulerService.scheduleDueRuns(later), "暂停的任务不应再生成 Run");
+    }
+
+    @Test
+    void accountLockSerializesRunsForSameTokenAcrossWorkerIds() throws Exception {
+        UserEntity alice = createUser("alice_lock");
+        UUID templateId = createTemplate(alice, "slow-lock", "slow-lock",
+                "{\"steps\":[{\"name\":\"slow\",\"type\":\"mock\",\"sleepMs\":400}]}");
+        UUID tokenId = insertToken(alice);
+        UUID taskId = createTask(alice, templateId, "0 0 12 * * *", tokenId);
+        UUID runA = createRun(alice, taskId, OffsetDateTime.now().minusMinutes(2));
+        UUID runB = createRun(alice, taskId, OffsetDateTime.now().minusMinutes(1));
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        AtomicInteger maxRunningSteps = new AtomicInteger();
+        try {
+            Future<Boolean> first = pool.submit(() -> workerService.runOnce("worker-lock-a"));
+            Future<Boolean> second = pool.submit(() -> workerService.runOnce("worker-lock-b"));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while ((!first.isDone() || !second.isDone()) && System.nanoTime() < deadline) {
+                Integer running = jdbc.queryForObject(
+                        "SELECT count(*) FROM task_run_steps WHERE status = 'RUNNING'", Integer.class);
+                maxRunningSteps.accumulateAndGet(running == null ? 0 : running, Math::max);
+                Thread.sleep(25);
+            }
+            assertTrue(first.get(2, TimeUnit.SECONDS));
+            assertTrue(second.get(2, TimeUnit.SECONDS));
+        } finally {
+            pool.shutdownNow();
+        }
+        assertEquals(1, maxRunningSteps.get(), "同一 tokenId 的两个 Run 不得同时进入步骤执行");
+        assertEquals("SUCCEEDED", runStatus(runA));
+        assertEquals("SUCCEEDED", runStatus(runB));
     }
 
     @Test
