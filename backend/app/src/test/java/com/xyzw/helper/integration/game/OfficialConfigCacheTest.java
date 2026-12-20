@@ -9,6 +9,8 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,12 +18,36 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 覆盖官方 config.json 版本缓存去重、切换淘汰、校验失败与 HTTP 约束。 */
+/** 覆盖官方配置清单解析、资源抽取、版本缓存去重、切换淘汰与 HTTP 约束。 */
 class OfficialConfigCacheTest {
+
+    private static final String CONFIG_UUID = "7cb951cc-bb1a-4cff-8d57-c26146b9b999";
+    private static final String CONFIG_COMPRESSED_UUID = "7cuVHMuxpM/41XwmFGubmZ";
+    private static final String MANIFEST_PATH = "/remote/config/config.v1.json";
+    private static final String ASSET_PATH =
+            "/remote/config/import/7c/" + CONFIG_UUID + ".e426e.json";
+    private static final String PACK_PATH = "/remote/config/import/0b/0be0dedd1.1846b.json";
+
+    @Test
+    void decodesCompressedUuidAndBuildsFixedOfficialUris() {
+        assertEquals(CONFIG_UUID, HttpOfficialConfigFetcher.decodeUuid(CONFIG_COMPRESSED_UUID));
+        assertEquals(CONFIG_UUID, HttpOfficialConfigFetcher.decodeUuid(CONFIG_UUID));
+
+        assertEquals("https://xxz-xyzw-res.hortorgames.com/remote/config/config.v-2_a.json",
+                HttpOfficialConfigFetcher.officialBundleConfigUri("v-2_a").toString());
+        assertEquals("https://xxz-xyzw-res.hortorgames.com/remote/config/import/7c/"
+                        + CONFIG_UUID + ".e426e.json",
+                HttpOfficialConfigFetcher.officialConfigAssetUri(CONFIG_UUID, "e426e").toString());
+        assertThrows(OfficialConfigCache.OfficialConfigException.class,
+                () -> HttpOfficialConfigFetcher.officialBundleConfigUri("../escape"));
+        assertThrows(OfficialConfigCache.OfficialConfigException.class,
+                () -> HttpOfficialConfigFetcher.officialConfigAssetUri("not-a-uuid", "e426e"));
+        assertThrows(OfficialConfigCache.OfficialConfigException.class,
+                () -> HttpOfficialConfigFetcher.officialConfigAssetUri(CONFIG_UUID, "../e426e"));
+    }
 
     @Test
     void deduplicatesConcurrentLoadsAndEvictsOldVersion() throws Exception {
@@ -73,46 +99,122 @@ class OfficialConfigCacheTest {
     }
 
     @Test
-    void httpFetcherUsesOnlyWhitelistedUriAndEnforcesStatusAndBodyLimit() throws Exception {
-        URI production = HttpOfficialConfigFetcher.officialConfigUri("v-2_a");
-        assertEquals("https://xxz-xyzw-res.hortorgames.com/data/v-2_a/config.json", production.toString());
+    void httpFetcherResolvesBundleManifestAndExtractsOnlyNeededConfigFields() throws Exception {
+        try (TestServer server = new TestServer()) {
+            server.put(MANIFEST_PATH, manifest(false));
+            server.put(ASSET_PATH, assetJson());
 
-        AtomicInteger status = new AtomicInteger(200);
-        AtomicReference<byte[]> responseBody = new AtomicReference<>(
-                "{\"DailyTaskConf\":{}}".getBytes(StandardCharsets.UTF_8));
-        AtomicReference<String> requestedPath = new AtomicReference<>("");
-        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/data/", exchange -> {
-            requestedPath.set(exchange.getRequestURI().getPath());
-            byte[] body = responseBody.get();
-            exchange.sendResponseHeaders(status.get(), body.length);
-            exchange.getResponseBody().write(body);
-            exchange.close();
-        });
-        server.start();
-        try {
-            int port = server.getAddress().getPort();
-            URI base = URI.create("http://127.0.0.1:" + port + "/data/");
+            HttpOfficialConfigFetcher fetcher = server.fetcher(4 * 1024 * 1024);
+            Object raw = fetcher.fetch("v1");
+
+            assertTrue(raw instanceof Map<?, ?>);
+            Map<?, ?> map = (Map<?, ?>) raw;
+            assertEquals(List.of("DailyTaskConf", "DayLimitConf", "WeekLimitConf", "ConstantConf"),
+                    new ArrayList<>(map.keySet()));
+            assertEquals(List.of(MANIFEST_PATH, ASSET_PATH), server.requestedPaths());
+
+            OfficialGameConfig config = OfficialGameConfig.fromMap(raw);
+            assertEquals(1, config.tasks().size());
+            assertEquals(101, config.tasks().get(0).id());
+            assertEquals(2, config.tasks().get(0).completeCondition());
+            assertEquals(5000L, config.hangUpClaimIntervalMs());
+        }
+    }
+
+    @Test
+    void httpFetcherReadsPackedConfigAssetUsingManifestPackKey() throws Exception {
+        try (TestServer server = new TestServer()) {
+            server.put(MANIFEST_PATH, manifest(true));
+            server.put(PACK_PATH, assetJson());
+
+            Object raw = server.fetcher(4 * 1024 * 1024).fetch("v1");
+            OfficialGameConfig config = OfficialGameConfig.fromMap(raw);
+            assertEquals(101, config.tasks().get(0).id());
+            assertEquals(List.of(MANIFEST_PATH, PACK_PATH), server.requestedPaths());
+        }
+    }
+
+    @Test
+    void httpFetcherRejectsMissingStatusOversizeAndBadManifest() throws Exception {
+        try (TestServer server = new TestServer()) {
+            HttpOfficialConfigFetcher fetcher = server.fetcher(64 * 1024);
+
+            server.put(MANIFEST_PATH, manifest(false));
+            server.remove(ASSET_PATH);
+            OfficialConfigCache.OfficialConfigException missing = assertThrows(
+                    OfficialConfigCache.OfficialConfigException.class, () -> fetcher.fetch("v1"));
+            assertTrue(missing.getMessage().contains("status=404"));
+
+            server.put(MANIFEST_PATH, manifest(false));
+            int limit = manifest(false).length + 32;
+            HttpOfficialConfigFetcher small = server.fetcher(limit);
+            server.put(ASSET_PATH, "x".repeat(limit + 1).getBytes(StandardCharsets.UTF_8));
+            OfficialConfigCache.OfficialConfigException oversize = assertThrows(
+                    OfficialConfigCache.OfficialConfigException.class, () -> small.fetch("v1"));
+            assertTrue(oversize.getMessage().contains("上限"));
+
+            server.put(MANIFEST_PATH, "{\"paths\":{}}".getBytes(StandardCharsets.UTF_8));
+            OfficialConfigCache.OfficialConfigException badManifest = assertThrows(
+                    OfficialConfigCache.OfficialConfigException.class, () -> fetcher.fetch("v1"));
+            assertTrue(badManifest.getMessage().contains("config"));
+
+            server.put(MANIFEST_PATH, "not-json".getBytes(StandardCharsets.UTF_8));
+            assertThrows(OfficialConfigCache.OfficialConfigException.class, () -> fetcher.fetch("v1"));
+
+            URI base = URI.create(server.baseUrl());
             HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
-            HttpOfficialConfigFetcher fetcher = new HttpOfficialConfigFetcher(
-                    JsonMapper.builder().build(), base, "127.0.0.1", client,
-                    Duration.ofSeconds(2), 64);
-
-            Object payload = fetcher.fetch("v1");
-            assertTrue(payload instanceof Map<?, ?>);
-            assertEquals("/data/v1/config.json", requestedPath.get());
-
-            status.set(404);
-            assertThrows(OfficialConfigCache.OfficialConfigException.class, () -> fetcher.fetch("v1"));
-            status.set(200);
-            responseBody.set("x".repeat(65).getBytes(StandardCharsets.UTF_8));
-            assertThrows(OfficialConfigCache.OfficialConfigException.class, () -> fetcher.fetch("v1"));
             assertThrows(IllegalArgumentException.class, () -> new HttpOfficialConfigFetcher(
                     JsonMapper.builder().build(), base, "other.example", client,
-                    Duration.ofSeconds(2), 64));
-        } finally {
-            server.stop(0);
+                    Duration.ofSeconds(2), 256));
+            assertThrows(OfficialConfigCache.OfficialConfigException.class, () -> fetcher.fetch("../escape"));
         }
+    }
+
+    @Test
+    void httpFetcherRejectsMissingTaskFieldsAndInvalidAssetIdentifier() throws Exception {
+        try (TestServer server = new TestServer()) {
+            server.put(MANIFEST_PATH, manifest(false));
+            server.put(ASSET_PATH, "[1,0,0,[],[[0,0,1,3]],[[0,\"config\",{\"ignored\":1}]]]"
+                    .getBytes(StandardCharsets.UTF_8));
+            assertThrows(OfficialConfigCache.OfficialConfigException.class,
+                    () -> server.fetcher(4096).fetch("v1"));
+
+            String invalidManifest = "{\"paths\":{\"0\":[\"config\",0]},"
+                    + "\"uuids\":[\"../../etc/passwd\"],"
+                    + "\"versions\":{\"import\":[0,\"e426e\"]}}";
+            server.put(MANIFEST_PATH, invalidManifest.getBytes(StandardCharsets.UTF_8));
+            assertThrows(OfficialConfigCache.OfficialConfigException.class,
+                    () -> server.fetcher(4096).fetch("v1"));
+        }
+    }
+
+    private static byte[] manifest(boolean packed) {
+        String packs = packed ? "{\"0be0dedd1\":[0]}" : "{}";
+        String versions = packed ? "[\"0be0dedd1\",\"1846b\"]" : "[0,\"e426e\"]";
+        String json = "{"
+                + "\"paths\":{\"0\":[\"config\",0]},"
+                + "\"types\":[\"cc.JsonAsset\"],"
+                + "\"uuids\":[\"" + CONFIG_COMPRESSED_UUID + "\"],"
+                + "\"scenes\":{},\"redirect\":[],\"deps\":[],"
+                + "\"packs\":" + packs + ","
+                + "\"name\":\"config\",\"importBase\":\"import\",\"nativeBase\":\"native\","
+                + "\"debug\":false,\"isZip\":false,\"encrypted\":false,"
+                + "\"versions\":{\"import\":" + versions + ",\"native\":[]}"
+                + "}";
+        return json.getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static byte[] assetJson() {
+        String json = "[1,0,0,[[\"cc.JsonAsset\",[\"_name\",\"json\"],1]],[[0,0,1,3]],"
+                + "[[0,\"config\",{"
+                + "\"COMMIT_ID\":\"2bc549c405\","
+                + "\"DailyTaskConf\":{\"1\":{\"id\":101,\"completeCondition\":2,\"completeValue\":1}},"
+                + "\"DayLimitConf\":{\"1\":{\"id\":1,\"limit\":20}},"
+                + "\"WeekLimitConf\":{\"1\":{\"id\":1,\"limit\":60}},"
+                + "\"ConstantConf\":{\"stayRewardTime\":5},"
+                + "\"LargeIgnoredSection\":{\"payload\":\"ignored\"}"
+                + "}]]]";
+        return json.getBytes(StandardCharsets.UTF_8);
     }
 
     private static Map<String, Object> rawConfig(int taskId, int condition) {
@@ -130,5 +232,58 @@ class OfficialConfigCacheTest {
         config.put("WeekLimitConf", Map.of("1", weekLimit));
         config.put("role", Map.of("mustNotBeCached", true));
         return config;
+    }
+
+    /** 本地 HTTP 测试服务器：只响应预置路径，并记录真实请求顺序。 */
+    private static final class TestServer implements AutoCloseable {
+        private final HttpServer server;
+        private final Map<String, byte[]> responses = Collections.synchronizedMap(new LinkedHashMap<>());
+        private final List<String> requests = Collections.synchronizedList(new ArrayList<>());
+
+        TestServer() throws Exception {
+            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.createContext("/remote/config/", exchange -> {
+                String path = exchange.getRequestURI().getPath();
+                requests.add(path);
+                byte[] body = responses.get(path);
+                if (body == null) {
+                    byte[] missing = "not found".getBytes(StandardCharsets.UTF_8);
+                    exchange.sendResponseHeaders(404, missing.length);
+                    exchange.getResponseBody().write(missing);
+                } else {
+                    exchange.sendResponseHeaders(200, body.length);
+                    exchange.getResponseBody().write(body);
+                }
+                exchange.close();
+            });
+            server.start();
+        }
+
+        void put(String path, byte[] body) {
+            responses.put(path, body);
+        }
+
+        void remove(String path) {
+            responses.remove(path);
+        }
+
+        List<String> requestedPaths() {
+            return new ArrayList<>(requests);
+        }
+
+        String baseUrl() {
+            return "http://127.0.0.1:" + server.getAddress().getPort() + "/remote/config/";
+        }
+
+        HttpOfficialConfigFetcher fetcher(int maxBytes) {
+            HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
+            return new HttpOfficialConfigFetcher(JsonMapper.builder().build(), URI.create(baseUrl()),
+                    "127.0.0.1", client, Duration.ofSeconds(2), maxBytes);
+        }
+
+        @Override
+        public void close() {
+            server.stop(0);
+        }
     }
 }

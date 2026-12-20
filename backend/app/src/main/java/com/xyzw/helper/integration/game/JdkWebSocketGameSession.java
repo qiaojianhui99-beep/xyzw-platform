@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -104,6 +105,8 @@ public final class JdkWebSocketGameSession implements GameSession {
     private final Object sendLock = new Object();
     private final AtomicBoolean open = new AtomicBoolean(true);
     private final AtomicBoolean closed = new AtomicBoolean(false);
+    private final AtomicBoolean fatalCloseDetected = new AtomicBoolean(false);
+    private final CopyOnWriteArrayList<Runnable> fatalCloseListeners = new CopyOnWriteArrayList<>();
     private final AtomicLong ack = new AtomicLong(0L);
     private final AtomicLong wireSeq = new AtomicLong(0L);
     private final AtomicLong serverTime = new AtomicLong(0L);
@@ -235,6 +238,41 @@ public final class JdkWebSocketGameSession implements GameSession {
     @Override
     public boolean isOpen() {
         return open.get() && !closed.get();
+    }
+
+    @Override
+    public void onFatalClose(Runnable listener) {
+        if (listener == null) {
+            return;
+        }
+        fatalCloseListeners.add(listener);
+        if (fatalCloseDetected.get() && fatalCloseListeners.remove(listener)) {
+            runFatalCloseListener(listener);
+        }
+    }
+
+    @Override
+    public boolean isFatalCloseDetected() {
+        return fatalCloseDetected.get();
+    }
+
+    private void notifyFatalClose() {
+        if (!fatalCloseDetected.compareAndSet(false, true)) {
+            return;
+        }
+        for (Runnable listener : fatalCloseListeners) {
+            if (fatalCloseListeners.remove(listener)) {
+                runFatalCloseListener(listener);
+            }
+        }
+    }
+
+    private void runFatalCloseListener(Runnable listener) {
+        try {
+            listener.run();
+        } catch (RuntimeException e) {
+            log.warn("致命游戏会话关闭回调执行失败");
+        }
     }
 
     @Override
@@ -442,7 +480,11 @@ public final class JdkWebSocketGameSession implements GameSession {
         @Override
         public CompletionStage<?> onClose(WebSocket ws, int statusCode, String reason) {
             open.set(false);
-            String msg = GameErrorCodes.isFatalCloseReason(reason)
+            boolean fatal = GameErrorCodes.isFatalCloseReason(reason);
+            if (fatal) {
+                notifyFatalClose();
+            }
+            String msg = fatal
                     ? "游戏会话被服务端关闭（凭据可能失效或异地登录）: code=" + statusCode
                     : "游戏连接已断开: code=" + statusCode;
             failAllPending(new GameCommandUncertainException(msg));

@@ -18,6 +18,16 @@ public interface GameSession extends AutoCloseable {
 
     boolean isOpen();
 
+    /** 注册致命关闭回调；实现方必须在 onClose 命中致命原因时立即通知。 */
+    default void onFatalClose(Runnable listener) {
+        // Optional for lightweight test doubles.
+    }
+
+    /** 是否已观察到致命关闭；用于晚注册 listener 时立即补发。 */
+    default boolean isFatalCloseDetected() {
+        return false;
+    }
+
     String maskedEndpoint();
 
     @Override

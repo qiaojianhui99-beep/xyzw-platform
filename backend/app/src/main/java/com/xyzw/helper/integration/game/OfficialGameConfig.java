@@ -7,7 +7,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 从官方 config.json 校验并投影出的最小不可变配置。
+ * 从官方配置资源校验并投影出的最小不可变配置。
  * 只保留日常/周常任务定义、积分奖励阈值和可选挂机间隔，绝不承载 role 进度或账号结果。
  */
 public record OfficialGameConfig(

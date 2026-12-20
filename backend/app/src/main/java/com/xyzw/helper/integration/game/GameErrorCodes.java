@@ -84,6 +84,11 @@ public final class GameErrorCodes {
         return code == 200760;
     }
 
+    /** 指标标签只允许已知固定错误码；未知错误码由调用方统一归入 other。 */
+    public static boolean isKnownCode(int code) {
+        return DESCRIPTIONS.containsKey(code);
+    }
+
     public static boolean isFatalCloseReason(String reason) {
         if (reason == null || reason.isBlank()) {
             return false;

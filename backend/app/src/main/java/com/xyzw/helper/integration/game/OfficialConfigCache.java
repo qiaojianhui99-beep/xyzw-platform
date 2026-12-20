@@ -8,7 +8,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 
 /**
- * 官方 config.json 的版本化不可变缓存：
+ * 官方配置资源的版本化不可变缓存：
  * - 仅缓存校验后的纯配置对象；
  * - 同版本并发加载去重；
  * - 版本切换立即淘汰旧版本，失败不保留半成品。

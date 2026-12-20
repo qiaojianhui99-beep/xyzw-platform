@@ -1,8 +1,10 @@
 package com.xyzw.helper.integration.game;
 
 import com.xyzw.helper.mapper.GameTokenMapper;
+import com.xyzw.helper.metrics.XyzwMetrics;
 import com.xyzw.helper.model.entity.GameTokenEntity;
 import com.xyzw.helper.security.TokenCipher;
+import com.xyzw.helper.service.TokenExpiryService;
 import com.xyzw.helper.task.RunCanceledException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -34,19 +36,32 @@ public class GameSessionManager {
     private final GameSessionFactory sessionFactory;
     private final GameSessionProperties properties;
     private final ObjectMapper objectMapper;
+    private final TokenExpiryService tokenExpiryService;
+    private final XyzwMetrics metrics;
     private final Semaphore sessionSlots;
+    private final int maxSessions;
 
     public GameSessionManager(GameTokenMapper tokenMapper,
                               TokenCipher tokenCipher,
                               GameSessionFactory sessionFactory,
                               GameSessionProperties properties,
-                              ObjectMapper objectMapper) {
+                              ObjectMapper objectMapper,
+                              TokenExpiryService tokenExpiryService,
+                              XyzwMetrics metrics) {
         this.tokenMapper = tokenMapper;
         this.tokenCipher = tokenCipher;
         this.sessionFactory = sessionFactory;
         this.properties = properties;
         this.objectMapper = objectMapper;
-        this.sessionSlots = new Semaphore(Math.max(1, properties.getMaxConcurrentSessions()), true);
+        this.tokenExpiryService = tokenExpiryService;
+        this.metrics = metrics;
+        this.maxSessions = Math.max(1, properties.getMaxConcurrentSessions());
+        this.sessionSlots = new Semaphore(maxSessions, true);
+    }
+
+    /** 当前进程内已占用（含正在建立）的游戏会话槽位数，供 Prometheus Gauge 读取。 */
+    public int activeSessionCount() {
+        return Math.max(0, maxSessions - sessionSlots.availablePermits());
     }
 
     public RunSessionScope openScope(UUID userId) {
@@ -71,7 +86,7 @@ public class GameSessionManager {
             ManagedSession existing = sessions.get(tokenId);
             if (existing != null) {
                 if (existing.session().isOpen()) {
-                    return new AccountSession(tokenId, existing.accountName(), existing.session());
+                    return new AccountSession(userId, tokenId, existing.accountName(), existing.session());
                 }
                 closeManaged(tokenId, existing);
             }
@@ -98,7 +113,7 @@ public class GameSessionManager {
             acquireSlot(activeCheck);
             GameSession session;
             try {
-                session = sessionFactory.open(spec);
+                session = new MeteredGameSession(sessionFactory.open(spec), metrics);
             } catch (RuntimeException e) {
                 sessionSlots.release();
                 throw e;
@@ -110,9 +125,17 @@ public class GameSessionManager {
                 log.debug("Failed to update token last_used_at tokenId={}", tokenId);
             }
 
+            session.onFatalClose(() -> {
+                try {
+                    tokenExpiryService.markExpired(userId, tokenId,
+                            TokenExpiryService.SOURCE_GAME_WS_CLOSE, null, null);
+                } catch (RuntimeException e) {
+                    log.warn("游戏会话致命关闭后的 Token 过期写回失败");
+                }
+            });
             ManagedSession managed = new ManagedSession(token.getAccountName(), session);
             sessions.put(tokenId, managed);
-            return new AccountSession(tokenId, managed.accountName(), session);
+            return new AccountSession(userId, tokenId, managed.accountName(), session);
         }
 
         @Override
@@ -154,6 +177,6 @@ public class GameSessionManager {
     private record ManagedSession(String accountName, GameSession session) {
     }
 
-    public record AccountSession(UUID tokenId, String accountName, GameSession session) {
+    public record AccountSession(UUID userId, UUID tokenId, String accountName, GameSession session) {
     }
 }
