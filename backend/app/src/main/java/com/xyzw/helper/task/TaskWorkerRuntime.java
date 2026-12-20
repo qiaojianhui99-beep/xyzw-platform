@@ -1,5 +1,9 @@
 package com.xyzw.helper.task;
 
+import com.xyzw.helper.config.RetentionProperties;
+import com.xyzw.helper.notification.NotificationDispatchService;
+import com.xyzw.helper.notification.NotificationProperties;
+import com.xyzw.helper.service.RetentionCleanupService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.SmartLifecycle;
@@ -26,24 +30,40 @@ public class TaskWorkerRuntime implements SmartLifecycle {
     private final TaskWorkerProperties properties;
     private final TaskSchedulerService schedulerService;
     private final TaskWorkerService workerService;
+    private final RedisAccountLockService accountLockService;
+    private final RetentionProperties retentionProperties;
+    private final RetentionCleanupService retentionCleanupService;
+    private final NotificationProperties notificationProperties;
+    private final NotificationDispatchService notificationDispatchService;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private ScheduledExecutorService executor;
     private String workerId;
 
     public TaskWorkerRuntime(TaskWorkerProperties properties, TaskSchedulerService schedulerService,
-                             TaskWorkerService workerService) {
+                             TaskWorkerService workerService, RedisAccountLockService accountLockService,
+                             RetentionProperties retentionProperties,
+                             RetentionCleanupService retentionCleanupService,
+                             NotificationProperties notificationProperties,
+                             NotificationDispatchService notificationDispatchService) {
         this.properties = properties;
         this.schedulerService = schedulerService;
         this.workerService = workerService;
+        this.accountLockService = accountLockService;
+        this.retentionProperties = retentionProperties;
+        this.retentionCleanupService = retentionCleanupService;
+        this.notificationProperties = notificationProperties;
+        this.notificationDispatchService = notificationDispatchService;
     }
 
     @Override
     public void start() {
+        properties.resolveCronZone();
         if (!properties.isEnabled() || !running.compareAndSet(false, true)) {
             return;
         }
+        accountLockService.validateConfiguration();
         workerId = resolveWorkerId();
-        executor = Executors.newScheduledThreadPool(3, r -> {
+        executor = Executors.newScheduledThreadPool(5, r -> {
             Thread thread = new Thread(r, "xyzw-worker");
             thread.setDaemon(true);
             return thread;
@@ -54,7 +74,7 @@ public class TaskWorkerRuntime implements SmartLifecycle {
 
         executor.scheduleWithFixedDelay(() -> {
             try {
-                schedulerService.scheduleDueRuns(OffsetDateTime.now());
+                schedulerService.scheduleDueRuns();
             } catch (RuntimeException e) {
                 log.warn("Worker 调度扫描异常", e);
             }
@@ -79,6 +99,26 @@ public class TaskWorkerRuntime implements SmartLifecycle {
                 log.warn("Worker 领取执行异常", e);
             }
         }, 0, pollMs, TimeUnit.MILLISECONDS);
+
+        if (retentionProperties.isEnabled()) {
+            long retentionMs = Math.max(1000L, retentionProperties.getInterval().toMillis());
+            executor.scheduleWithFixedDelay(() -> {
+                try {
+                    retentionCleanupService.runScheduled();
+                } catch (RuntimeException e) {
+                    log.warn("Worker 保留清理异常", e);
+                }
+            }, Math.min(retentionMs, 30_000L), retentionMs, TimeUnit.MILLISECONDS);
+        }
+
+        long dispatchMs = Math.max(1000L, notificationProperties.getDispatchInterval().toMillis());
+        executor.scheduleWithFixedDelay(() -> {
+            try {
+                notificationDispatchService.dispatchScheduled();
+            } catch (RuntimeException e) {
+                log.warn("Worker 通知投递异常", e);
+            }
+        }, Math.min(dispatchMs, 5000L), dispatchMs, TimeUnit.MILLISECONDS);
 
         log.info("Task worker started id={}", workerId);
     }

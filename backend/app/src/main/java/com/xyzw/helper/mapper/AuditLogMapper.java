@@ -2,6 +2,7 @@ package com.xyzw.helper.mapper;
 
 import com.mybatisflex.core.BaseMapper;
 import com.xyzw.helper.model.entity.AuditLogEntity;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -47,6 +48,28 @@ public interface AuditLogMapper extends BaseMapper<AuditLogEntity> {
                                 @Param("to") OffsetDateTime to,
                                 @Param("size") int size,
                                 @Param("offset") long offset);
+
+    /** 保留治理：按 created_at 选取过期审计日志候选。 */
+    @Select("""
+            SELECT id FROM audit_logs
+            WHERE created_at < #{cutoff}
+            ORDER BY created_at, id
+            LIMIT #{limit}
+            """)
+    List<Long> findExpiredIds(@Param("cutoff") OffsetDateTime cutoff, @Param("limit") int limit);
+
+    @Select("SELECT count(*) FROM audit_logs WHERE created_at < #{cutoff}")
+    long countExpired(@Param("cutoff") OffsetDateTime cutoff);
+
+    @Delete("""
+            <script>
+            DELETE FROM audit_logs
+            WHERE created_at &lt; #{cutoff}
+              AND id IN
+              <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+            </script>
+            """)
+    int deleteExpiredByIds(@Param("ids") List<Long> ids, @Param("cutoff") OffsetDateTime cutoff);
 
     @Select("""
             <script>
