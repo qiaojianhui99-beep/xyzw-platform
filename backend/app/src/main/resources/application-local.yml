@@ -26,3 +26,16 @@ xyzw:
   token:
     # 本地开发默认主密钥（仅 local profile）：生产必须经 XYZW_TOKEN_MASTER_KEY 注入
     master-key: ${XYZW_TOKEN_MASTER_KEY:ZGV2LW9ubHktdG9rZW4tbWFzdGVyLWtleS0wMTIzNDU=}
+  notification:
+    # 仅本地 profile 允许受控 loopback HTTP（如 http://127.0.0.1:.../webhook），生产保持 false
+    allow-local-http: ${XYZW_NOTIFICATION_ALLOW_LOCAL_HTTP:true}
+
+# Phase 8 P8-3.1：内网 Prometheus 指标端点；不加入 Nginx 的 /api/v1/ 或静态代理（/actuator 仍 404）
+management:
+  endpoints:
+    web:
+      exposure:
+        include: ${XYZW_ACTUATOR_EXPOSURE:health,prometheus}
+  endpoint:
+    health:
+      show-details: never

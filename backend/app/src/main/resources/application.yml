@@ -37,18 +37,36 @@ xyzw:
     # API 进程默认关闭后台 Worker；Worker 进程通过 XYZW_WORKER_ENABLED=true 或 worker profile 开启
     enabled: ${XYZW_WORKER_ENABLED:false}
     worker-id: ${XYZW_WORKER_ID:}
+    cron-zone: ${XYZW_WORKER_CRON_ZONE:Asia/Shanghai}
     poll-interval: 1s
     scheduler-interval: 30s
     lease-duration: 30s
     max-catch-up-per-task: 100
+  notification:
+    # Phase 8 P8-3.2：Webhook 通知；生产默认仅允许 HTTPS 与公网解析地址，本地联调 profile 单独开启 loopback HTTP
+    allow-local-http: ${XYZW_NOTIFICATION_ALLOW_LOCAL_HTTP:false}
+    max-endpoints-per-user: ${XYZW_NOTIFICATION_MAX_ENDPOINTS:20}
+    dispatch-interval: ${XYZW_NOTIFICATION_DISPATCH_INTERVAL:10s}
+    request-timeout: ${XYZW_NOTIFICATION_REQUEST_TIMEOUT:5s}
+    max-attempts: ${XYZW_NOTIFICATION_MAX_ATTEMPTS:6}
+  retention:
+    # Phase 8 P8-3.3：终态 Run/Step/Log 保留 30 天、audit_logs 保留 180 天；仅 Worker 生效
+    enabled: ${XYZW_RETENTION_ENABLED:false}
+    run-days: ${XYZW_RETENTION_RUN_DAYS:30}
+    audit-days: ${XYZW_RETENTION_AUDIT_DAYS:180}
+    batch-size: ${XYZW_RETENTION_BATCH_SIZE:1000}
+    pause-ms: ${XYZW_RETENTION_PAUSE_MS:100}
+    dry-run: ${XYZW_RETENTION_DRY_RUN:false}
+    interval: ${XYZW_RETENTION_INTERVAL:1h}
   game:
     # 游戏 WebSocket 实时会话配置（Worker 执行 game / game_action 步骤时使用）
     ws-base-url: ${XYZW_GAME_WS_BASE_URL:wss://xxz-xyzw.hortorgames.com/agent}
+    allowed-ws-hosts: ${XYZW_GAME_ALLOWED_WS_HOSTS:xxz-xyzw.hortorgames.com}
     connect-timeout: 10s
     command-timeout: 8s
     heartbeat-initial-delay: 3s
     heartbeat-interval: 5s
-    command-delay: 500ms
+    command-delay: ${XYZW_GAME_COMMAND_DELAY:500ms}
     max-concurrent-sessions: ${XYZW_GAME_MAX_SESSIONS:2}
 
 mybatis-flex:

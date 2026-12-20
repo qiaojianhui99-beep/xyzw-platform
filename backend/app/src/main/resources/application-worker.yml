@@ -7,3 +7,13 @@ spring:
 xyzw:
   worker:
     enabled: true
+
+# Phase 8 P8-3.1：内网 Prometheus 指标端点；不加入 Nginx 的 /api/v1/ 或静态代理（/actuator 仍 404）
+management:
+  endpoints:
+    web:
+      exposure:
+        include: ${XYZW_ACTUATOR_EXPOSURE:health,prometheus}
+  endpoint:
+    health:
+      show-details: never
