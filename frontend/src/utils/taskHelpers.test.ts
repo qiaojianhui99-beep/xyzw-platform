@@ -9,6 +9,7 @@ import {
   mergeGroupTargets,
   parseTemplateConfig,
   removeTargets,
+  shouldPollRunDetail,
   validateCronExpr,
 } from './taskHelpers'
 
@@ -84,6 +85,22 @@ describe('taskHelpers', () => {
     expect(isUuid('not-a-uuid')).toBe(false)
     expect(formatConfigSummary({ a: 1 })).toBe('{"a":1}')
     expect(formatConfigSummary(null)).toBe('{}')
+  })
+
+  it('keeps polling run detail while the run or any step is still active', () => {
+    expect(shouldPollRunDetail(undefined)).toBe(false)
+    expect(shouldPollRunDetail({ status: 'PENDING', steps: [] })).toBe(true)
+    expect(shouldPollRunDetail({ status: 'RUNNING', steps: [] })).toBe(true)
+    // 取消接口先返回终态，Worker 尚未在步骤边界收尾：必须继续轮询直至步骤终态。
+    expect(shouldPollRunDetail({ status: 'CANCELED', steps: [{ status: 'RUNNING' }] })).toBe(true)
+    expect(shouldPollRunDetail({ status: 'CANCELED', steps: [{ status: 'PENDING' }] })).toBe(true)
+    expect(
+      shouldPollRunDetail({
+        status: 'CANCELED',
+        steps: [{ status: 'SUCCEEDED' }, { status: 'CANCELED' }],
+      }),
+    ).toBe(false)
+    expect(shouldPollRunDetail({ status: 'SUCCEEDED', steps: [{ status: 'SUCCEEDED' }] })).toBe(false)
   })
 
   it('covers all 19 backend PRESET_GAME_ACTIONS within kind and config limits', () => {

@@ -15,8 +15,12 @@ export type TaskLog = components['schemas']['TaskLogView']
 
 export const tasksApi = {
   // 任务模板
-  listTemplates: async (): Promise<TaskTemplate[]> =>
-    unwrap<TaskTemplate[]>(await http.get('/task-templates')),
+  listTemplates: async (includeDeleted = false): Promise<TaskTemplate[]> =>
+    unwrap<TaskTemplate[]>(
+      await http.get('/task-templates', {
+        params: includeDeleted ? { includeDeleted: true } : undefined,
+      }),
+    ),
 
   createTemplate: async (payload: TaskTemplatePayload): Promise<TaskTemplate> =>
     unwrap<TaskTemplate>(await http.post('/task-templates', payload)),
@@ -29,8 +33,12 @@ export const tasksApi = {
   },
 
   // 计划任务
-  listScheduled: async (): Promise<ScheduledTask[]> =>
-    unwrap<ScheduledTask[]>(await http.get('/scheduled-tasks')),
+  listScheduled: async (includeArchived = false): Promise<ScheduledTask[]> =>
+    unwrap<ScheduledTask[]>(
+      await http.get('/scheduled-tasks', {
+        params: includeArchived ? { includeArchived: true } : undefined,
+      }),
+    ),
 
   createScheduled: async (payload: ScheduledTaskPayload): Promise<ScheduledTask> =>
     unwrap<ScheduledTask>(await http.post('/scheduled-tasks', payload)),

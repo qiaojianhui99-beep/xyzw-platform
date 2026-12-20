@@ -231,9 +231,103 @@ class TaskDomainIntegrationTest {
         mvc.perform(delete(taskPath).header(AUTH, bearer(alice)))
                 .andExpect(status().isOk());
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM scheduled_task_targets", Integer.class));
+        assertEquals("ARCHIVED", jdbc.queryForObject(
+                "SELECT status FROM scheduled_tasks WHERE id = ?", String.class, taskId));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT count(*) FROM scheduled_tasks WHERE id = ?", Integer.class, taskId));
         mvc.perform(get("/api/v1/scheduled-tasks").header(AUTH, bearer(alice)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(0));
+    }
+
+    @Test
+    void deletingScheduleArchivesItAndPreservesRunHistoryAndTemplateLabel() throws Exception {
+        UserEntity alice = createUser("alice-history");
+        UUID tokenId = insertToken(alice);
+        UUID templateId = createTemplate(alice, "历史模板", "mock", "{\"steps\":[]}");
+        UUID taskId = createScheduled(alice, templateId, "0 0 3 1 1 *", List.of(tokenId));
+
+        MvcResult createdRun = mvc.perform(post("/api/v1/scheduled-tasks/" + taskId + "/runs")
+                        .header(AUTH, bearer(alice))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"scheduledFor\":\"2026-12-20T10:00:00Z\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        UUID runId = UUID.fromString(mapper.readTree(createdRun.getResponse().getContentAsString())
+                .get("data").get("id").asString());
+        jdbc.update("""
+                UPDATE scheduled_task_runs
+                SET status = 'SUCCEEDED', worker_id = 'it-worker', lease_owner = 'it-worker',
+                    started_at = now(), finished_at = now()
+                WHERE id = ?
+                """, runId);
+        jdbc.update("""
+                INSERT INTO task_run_steps (id, run_id, step_no, name, status)
+                VALUES (?, ?, 1, 'history-step', 'SUCCEEDED')
+                """, UUID.randomUUID(), runId);
+        jdbc.update("INSERT INTO task_logs (run_id, seq, level, message) VALUES (?, 1, 'INFO', 'history log')",
+                runId);
+
+        mvc.perform(delete("/api/v1/scheduled-tasks/" + taskId).header(AUTH, bearer(alice)))
+                .andExpect(status().isOk());
+
+        // 物理行仍在但标记归档，Run/步骤/日志全部保留。
+        assertEquals("ARCHIVED", jdbc.queryForObject(
+                "SELECT status FROM scheduled_tasks WHERE id = ?", String.class, taskId));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT count(*) FROM scheduled_task_runs WHERE id = ?", Integer.class, runId));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT count(*) FROM task_run_steps WHERE run_id = ?", Integer.class, runId));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT count(*) FROM task_logs WHERE run_id = ?", Integer.class, runId));
+
+        mvc.perform(get("/api/v1/scheduled-tasks").header(AUTH, bearer(alice)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+        mvc.perform(get("/api/v1/scheduled-tasks").param("includeArchived", "true")
+                        .header(AUTH, bearer(alice)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].id").value(taskId.toString()))
+                .andExpect(jsonPath("$.data[0].status").value("ARCHIVED"));
+
+        mvc.perform(get("/api/v1/task-runs").param("taskId", taskId.toString())
+                        .header(AUTH, bearer(alice)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.records[0].id").value(runId.toString()));
+        mvc.perform(get("/api/v1/task-runs/" + runId).header(AUTH, bearer(alice)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("SUCCEEDED"))
+                .andExpect(jsonPath("$.data.steps.length()").value(1))
+                .andExpect(jsonPath("$.data.steps[0].name").value("history-step"));
+
+        // 已删除计划不能继续编辑、触发或重复删除。
+        mvc.perform(post("/api/v1/scheduled-tasks/" + taskId + "/runs").header(AUTH, bearer(alice))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"scheduledFor\":\"2026-12-20T10:05:00Z\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("SCHEDULED_TASK_NOT_FOUND"));
+        mvc.perform(delete("/api/v1/scheduled-tasks/" + taskId).header(AUTH, bearer(alice)))
+                .andExpect(status().isNotFound());
+
+        // 模板随后可软删除；历史 Run 仍可读，默认列表隐藏归档模板。
+        mvc.perform(delete("/api/v1/task-templates/" + templateId).header(AUTH, bearer(alice)))
+                .andExpect(status().isOk());
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT count(*) FROM task_templates WHERE id = ? AND deleted_at IS NOT NULL",
+                Integer.class, templateId));
+        mvc.perform(get("/api/v1/task-templates").header(AUTH, bearer(alice)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+        mvc.perform(get("/api/v1/task-templates").param("includeDeleted", "true")
+                        .header(AUTH, bearer(alice)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].name").value("历史模板"));
+        mvc.perform(get("/api/v1/task-runs/" + runId).header(AUTH, bearer(alice)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(runId.toString()));
     }
 
     @Test

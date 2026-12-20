@@ -18,12 +18,13 @@ export function RunsPage() {
   const [page, setPage] = useState(1)
 
   const schedulesQuery = useQuery({
-    queryKey: queryKeys.scheduledTasks,
-    queryFn: tasksApi.listScheduled,
+    // 执行历史独立于计划生命周期：已删除计划及其模板仍需显示在筛选项与标签中。
+    queryKey: queryKeys.scheduledTasksWithArchived,
+    queryFn: () => tasksApi.listScheduled(true),
   })
   const templatesQuery = useQuery({
-    queryKey: queryKeys.taskTemplates,
-    queryFn: tasksApi.listTemplates,
+    queryKey: queryKeys.taskTemplatesWithDeleted,
+    queryFn: () => tasksApi.listTemplates(true),
   })
 
   const schedules = useMemo(() => schedulesQuery.data ?? [], [schedulesQuery.data])
@@ -36,7 +37,8 @@ export function RunsPage() {
     return map
   }, [templates])
 
-  const selectedTaskId = searchParams.get('taskId') ?? schedules[0]?.id ?? ''
+  const defaultTaskId = schedules.find((s) => s.status !== 'ARCHIVED')?.id ?? schedules[0]?.id ?? ''
+  const selectedTaskId = searchParams.get('taskId') ?? defaultTaskId
 
   const runsQuery = useQuery({
     queryKey: queryKeys.taskRuns(selectedTaskId, page, PAGE_SIZE),
@@ -154,13 +156,18 @@ export function RunsPage() {
                 const tpl = s.templateId ? templateById.get(s.templateId) : undefined
                 return {
                   value: s.id ?? '',
-                  label: `${tpl?.name ?? '未知模板'} · ${s.cron ?? ''}`,
+                  label: `${tpl?.name ?? '未知模板'}${s.status === 'ARCHIVED' ? '（已删除）' : ''} · ${s.cron ?? ''}`,
                 }
               })}
             />
             {selectedTemplate && (
               <Text type="secondary" style={{ fontSize: 13 }}>
                 {selectedTemplate.kind}
+              </Text>
+            )}
+            {selectedTask?.status === 'ARCHIVED' && (
+              <Text type="secondary" style={{ fontSize: 13 }}>
+                该计划已删除，以下为保留的历史记录
               </Text>
             )}
           </Space>

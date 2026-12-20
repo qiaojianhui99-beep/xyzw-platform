@@ -55,6 +55,25 @@ export function isUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value.trim())
 }
 
+/**
+ * Run 详情轮询判定：除 PENDING/RUNNING 外，取消接口会先写 Run 终态，Worker 稍后才在步骤边界
+ * 把 RUNNING 步骤落为 CANCELED。只要还有活动步骤就继续轮询，避免页面停在过期的「运行中」。
+ */
+export function shouldPollRunDetail(
+  run:
+    | {
+        status?: string
+        steps?: ReadonlyArray<{ status?: string }>
+      }
+    | undefined,
+): boolean {
+  if (!run) return false
+  if (run.status === 'PENDING' || run.status === 'RUNNING') return true
+  return (run.steps ?? []).some(
+    (step) => step.status === 'PENDING' || step.status === 'RUNNING',
+  )
+}
+
 /** 按分组快捷勾选：把分组内 ACTIVE 的 Token 合并进已选集合，保持顺序且去重。 */
 export function mergeGroupTargets(
   selected: readonly string[],

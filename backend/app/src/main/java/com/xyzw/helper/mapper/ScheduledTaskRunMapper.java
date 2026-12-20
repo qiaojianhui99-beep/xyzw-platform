@@ -2,6 +2,7 @@ package com.xyzw.helper.mapper;
 
 import com.mybatisflex.core.BaseMapper;
 import com.xyzw.helper.model.entity.ScheduledTaskRunEntity;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -111,6 +112,39 @@ public interface ScheduledTaskRunMapper extends BaseMapper<ScheduledTaskRunEntit
             """)
     int finishOwned(@Param("id") UUID id, @Param("workerId") String workerId,
                     @Param("targetStatus") String targetStatus);
+
+    /** 保留治理：跳过 RUNNING/PENDING，仅返回终态且早已完成的 Run 候选。 */
+    @Select("""
+            SELECT id FROM scheduled_task_runs
+            WHERE status IN ('SUCCEEDED', 'FAILED', 'TIMEOUT', 'CANCELED')
+              AND finished_at < #{cutoff}
+            ORDER BY finished_at, id
+            LIMIT #{limit}
+            """)
+    List<UUID> findExpiredTerminalIds(@Param("cutoff") OffsetDateTime cutoff, @Param("limit") int limit);
+
+    @Select("""
+            SELECT count(*) FROM scheduled_task_runs
+            WHERE status IN ('SUCCEEDED', 'FAILED', 'TIMEOUT', 'CANCELED')
+              AND finished_at < #{cutoff}
+            """)
+    long countExpiredTerminalRuns(@Param("cutoff") OffsetDateTime cutoff);
+
+    /** 删除候选 Run（外键级联清理 task_run_steps / task_logs）；再次校验状态与时间边界。 */
+    @Delete("""
+            <script>
+            DELETE FROM scheduled_task_runs
+            WHERE status IN ('SUCCEEDED', 'FAILED', 'TIMEOUT', 'CANCELED')
+              AND finished_at &lt; #{cutoff}
+              AND id IN
+              <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+            </script>
+            """)
+    int deleteExpiredRunIds(@Param("ids") List<UUID> ids, @Param("cutoff") OffsetDateTime cutoff);
+
+    /** 队列 PENDING 数量，供 xyzw_task_queue_pending Gauge 短周期读取。 */
+    @Select("SELECT count(*) FROM scheduled_task_runs WHERE status = 'PENDING'")
+    long countPendingRuns();
 
     /** 租约过期回收候选：锁定仍为 RUNNING 且租约已过期的行。 */
     @Select("""

@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -39,9 +40,11 @@ public class ScheduledTaskController {
     }
 
     @GetMapping
-    @Operation(summary = "计划任务列表")
-    public ApiResponse<List<ScheduledTaskView>> list(@AuthenticationPrincipal AuthPrincipal principal) {
-        return ApiResponse.ok(scheduledTaskService.list(principal.userId()));
+    @Operation(summary = "计划任务列表（默认隐藏已删除；includeArchived=true 包含历史归档）")
+    public ApiResponse<List<ScheduledTaskView>> list(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @RequestParam(defaultValue = "false") boolean includeArchived) {
+        return ApiResponse.ok(scheduledTaskService.list(principal.userId(), includeArchived));
     }
 
     @PostMapping

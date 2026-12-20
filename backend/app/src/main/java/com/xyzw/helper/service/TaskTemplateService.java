@@ -1,7 +1,6 @@
 package com.xyzw.helper.service;
 
 import com.xyzw.helper.common.ErrorCode;
-import com.xyzw.helper.exception.BusinessException;
 import com.xyzw.helper.exception.ThrowUtils;
 import com.xyzw.helper.mapper.ScheduledTaskMapper;
 import com.xyzw.helper.mapper.TaskTemplateMapper;
@@ -9,7 +8,6 @@ import com.xyzw.helper.model.dto.TaskTemplateRequest;
 import com.xyzw.helper.model.dto.TaskTemplateView;
 import com.xyzw.helper.model.entity.TaskTemplateEntity;
 import com.xyzw.helper.support.JsonPayloads;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
@@ -18,13 +16,9 @@ import tools.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.UUID;
 
-import static com.xyzw.helper.support.ConstraintViolations.isConstraint;
-
-/** 任务模板 CRUD（T6）：所有读写带 userId；被计划任务引用时删除按 RESTRICT 拒绝（409）。 */
+/** 任务模板 CRUD（T6）：所有读写带 userId；被未删除计划引用时拒绝删除（409），删除采用软删除保留历史。 */
 @Service
 public class TaskTemplateService {
-
-    private static final String FK_TEMPLATE_IN_USE = "fk_scheduled_tasks_template_owner";
 
     private final TaskTemplateMapper templateMapper;
     private final ScheduledTaskMapper scheduledTaskMapper;
@@ -38,7 +32,15 @@ public class TaskTemplateService {
     }
 
     public List<TaskTemplateView> list(UUID userId) {
-        return templateMapper.findByUserId(userId).stream().map(this::toView).toList();
+        return list(userId, false);
+    }
+
+    /** includeDeleted 仅供历史执行记录显示已删除模板的名称与类型。 */
+    public List<TaskTemplateView> list(UUID userId, boolean includeDeleted) {
+        List<TaskTemplateEntity> entities = includeDeleted
+                ? templateMapper.findByUserIdIncludingDeleted(userId)
+                : templateMapper.findByUserId(userId);
+        return entities.stream().map(this::toView).toList();
     }
 
     @Transactional
@@ -65,18 +67,13 @@ public class TaskTemplateService {
 
     @Transactional
     public void delete(UUID userId, UUID templateId) {
-        ThrowUtils.throwIf(templateMapper.findOwnedById(templateId, userId) == null,
+        // 与计划创建/改绑的 FOR SHARE 串行化，避免并发写入引用已删除模板的计划。
+        ThrowUtils.throwIf(templateMapper.lockOwnedActiveById(templateId, userId) == null,
                 ErrorCode.TASK_TEMPLATE_NOT_FOUND);
         ThrowUtils.throwIf(scheduledTaskMapper.countByTemplateId(templateId) > 0,
                 ErrorCode.TASK_TEMPLATE_IN_USE);
-        try {
-            templateMapper.deleteOwned(templateId, userId);
-        } catch (DataIntegrityViolationException e) {
-            if (isConstraint(e, FK_TEMPLATE_IN_USE)) {
-                throw new BusinessException(ErrorCode.TASK_TEMPLATE_IN_USE);
-            }
-            throw e;
-        }
+        ThrowUtils.throwIf(templateMapper.softDeleteOwned(templateId, userId) == 0,
+                ErrorCode.TASK_TEMPLATE_NOT_FOUND);
     }
 
     private String serializeConfig(JsonNode config) {

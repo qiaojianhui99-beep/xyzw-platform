@@ -39,7 +39,8 @@ import {
   type LogLevelCategory,
   type RunLogFilter,
 } from '../../utils/logFilter'
-import { apiErrorMessage } from '../../utils/request'
+import { apiErrorCode, apiErrorMessage } from '../../utils/request'
+import { shouldPollRunDetail } from '../../utils/taskHelpers'
 import { describeRunLogMode, useRunLogs } from './useRunLogs'
 
 const { Text } = Typography
@@ -311,10 +312,7 @@ function RunDetailContent({ runId }: { runId: string }) {
   const detailQuery = useQuery({
     queryKey: queryKeys.taskRunDetail(runId),
     queryFn: () => tasksApi.getRun(runId),
-    refetchInterval: (query) => {
-      const status = query.state.data?.status
-      return status === 'PENDING' || status === 'RUNNING' ? 2000 : false
-    },
+    refetchInterval: (query) => (shouldPollRunDetail(query.state.data) ? 2000 : false),
   })
 
   const cancelMutation = useMutation({
@@ -324,7 +322,16 @@ function RunDetailContent({ runId }: { runId: string }) {
       await queryClient.invalidateQueries({ queryKey: ['task-runs'] })
       message.success('Run 已取消')
     },
-    onError: (error) => message.error(apiErrorMessage(error, '取消 Run 失败')),
+    onError: async (error) => {
+      // 取消确认期间 Run 恰好自然结束属于正常竞态：刷新到最新终态，不展示技术性错误码文案。
+      if (apiErrorCode(error) === 'RUN_STATE_TRANSITION_INVALID') {
+        await detailQuery.refetch()
+        await queryClient.invalidateQueries({ queryKey: ['task-runs'] })
+        message.info('Run 状态已变化，已刷新为最新详情')
+        return
+      }
+      message.error(apiErrorMessage(error, '取消 Run 失败'))
+    },
   })
 
   const run = detailQuery.data

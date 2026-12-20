@@ -219,8 +219,20 @@ public class TaskRunEventStreamService implements DisposableBean {
     private static void finishQuietly(SseEmitter emitter, Exception error) {
         try {
             emitter.completeWithError(error);
-        } catch (RuntimeException ignored) {
+        } catch (Exception ignored) {
             // 连接已关闭
+        }
+    }
+
+    /**
+     * 客户端断开后 ResponseBodyEmitter.complete() 可能再次抛出 AsyncRequestNotUsableException
+     * （IOException 子类）。它属于正常断连，必须在此静默收尾，不能逃逸到全局异常处理器。
+     */
+    static void completeQuietly(SseEmitter emitter) {
+        try {
+            emitter.complete();
+        } catch (Exception ignored) {
+            // 连接已关闭 / 响应已不可用
         }
     }
 
@@ -327,7 +339,7 @@ public class TaskRunEventStreamService implements DisposableBean {
             }
             try {
                 emitter.send(SseEmitter.event().comment(comment));
-            } catch (IOException | IllegalStateException e) {
+            } catch (IOException | RuntimeException e) {
                 closeFromSendError();
             }
         }
@@ -343,29 +355,22 @@ public class TaskRunEventStreamService implements DisposableBean {
                         .name("log")
                         .data(json));
                 lastSent = view.seq();
-            } catch (IOException | IllegalStateException e) {
+            } catch (IOException | RuntimeException e) {
                 closeFromSendError();
             }
         }
 
         private void closeFromSendError() {
-            closed = true;
-            cancelHeartbeat();
-            try {
-                emitter.complete();
-            } catch (RuntimeException ignored) {
-                // 已关闭
-            }
+            // 发送失败说明响应已不可用：只撤销订阅与心跳，绝不再调用 emitter.complete()。
+            // 否则 Spring 会在异步派发阶段再次 flush 已损坏的响应，抛出
+            // AsyncRequestNotUsableException 并落入全局异常处理器，形成 ERROR 风暴。
+            cleanup(this, listener, topic);
         }
 
         synchronized void complete() {
             closed = true;
             cancelHeartbeat();
-            try {
-                emitter.complete();
-            } catch (RuntimeException ignored) {
-                // 已关闭
-            }
+            completeQuietly(emitter);
         }
     }
 }

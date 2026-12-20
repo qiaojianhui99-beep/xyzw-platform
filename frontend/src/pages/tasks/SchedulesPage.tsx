@@ -43,6 +43,27 @@ import {
 
 const { Text } = Typography
 
+/** 将 Cron 的 nextRunTimes 以明确时区展示，避免浏览器本地时区误读服务端配置时区。 */
+function formatScheduledTime(iso: string | undefined, timeZone: string | undefined): string {
+  if (!iso) return '—'
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  try {
+    return new Intl.DateTimeFormat('zh-CN', {
+      timeZone: timeZone || undefined,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).format(date)
+  } catch {
+    return `${iso} (${timeZone ?? '未知时区'})`
+  }
+}
+
 interface ScheduleFormValues {
   templateId: string
   cron: string
@@ -60,11 +81,11 @@ export function SchedulesPage() {
 
   const templatesQuery = useQuery({
     queryKey: queryKeys.taskTemplates,
-    queryFn: tasksApi.listTemplates,
+    queryFn: () => tasksApi.listTemplates(),
   })
   const schedulesQuery = useQuery({
     queryKey: queryKeys.scheduledTasks,
-    queryFn: tasksApi.listScheduled,
+    queryFn: () => tasksApi.listScheduled(),
   })
   const tokensQuery = useQuery({
     queryKey: queryKeys.tokens,
@@ -230,15 +251,50 @@ export function SchedulesPage() {
       },
     },
     {
-      title: 'Cron 表达式',
+      title: 'Cron / 时区',
       dataIndex: 'cron',
       key: 'cron',
-      width: 170,
-      render: (cron: string | undefined) => (
-        <Text code className="mono-num">
-          {cron || '—'}
-        </Text>
+      width: 250,
+      render: (cron: string | undefined, record) => (
+        <Space direction="vertical" size={2}>
+          <Text code className="mono-num">
+            {cron || '—'}
+          </Text>
+          <Tag color="geekblue" style={{ marginInlineEnd: 0 }}>
+            时区：{record.cronZone || '—'}
+          </Tag>
+        </Space>
       ),
+    },
+    {
+      title: '未来 3 次触发',
+      dataIndex: 'nextRunTimes',
+      key: 'nextRunTimes',
+      width: 250,
+      render: (nextRunTimes: string[] | undefined, record) => {
+        const times = nextRunTimes ?? []
+        if (times.length === 0) return <Text type="secondary">—</Text>
+        const preview = (
+          <Space direction="vertical" size={2}>
+            {times.map((time) => (
+              <Text key={time} className="mono-num" style={{ fontSize: 12 }}>
+                {formatScheduledTime(time, record.cronZone)}
+              </Text>
+            ))}
+          </Space>
+        )
+        if (record.status === 'PAUSED') {
+          return (
+            <Space direction="vertical" size={4}>
+              <Tag color="default" style={{ marginInlineEnd: 0 }}>
+                配置预览
+              </Tag>
+              {preview}
+            </Space>
+          )
+        }
+        return preview
+      },
     },
     {
       title: '目标账号',
@@ -439,7 +495,7 @@ export function SchedulesPage() {
           columns={columns}
           dataSource={schedules}
           loading={schedulesQuery.isPending}
-          scroll={{ x: 980 }}
+          scroll={{ x: 1320 }}
           pagination={schedules.length > 20 ? { pageSize: 20, showSizeChanger: false } : false}
           locale={{
             emptyText: (
@@ -482,7 +538,7 @@ export function SchedulesPage() {
           <Form.Item
             name="cron"
             label="Cron 表达式"
-            extra="6 段格式：秒 分 时 日 月 周，例如 0 0 12 * * * 表示每天 12:00"
+            extra={`6 段格式：秒 分 时 日 月 周，按 ${schedules[0]?.cronZone ?? '服务端配置时区'} 解释；例如 0 0 12 * * * 表示该时区每天 12:00`}
             rules={[
               { required: true, message: '请输入 cron 表达式' },
               {

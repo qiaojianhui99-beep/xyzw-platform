@@ -12,10 +12,15 @@ import com.xyzw.helper.model.dto.ScheduledTaskView;
 import com.xyzw.helper.model.entity.GameTokenEntity;
 import com.xyzw.helper.model.entity.ScheduledTaskEntity;
 import com.xyzw.helper.model.entity.ScheduledTaskTargetEntity;
+import com.xyzw.helper.task.TaskWorkerProperties;
 import org.springframework.scheduling.support.CronExpression;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -40,17 +45,29 @@ public class ScheduledTaskService {
     private final ScheduledTaskTargetMapper targetMapper;
     private final TaskTemplateMapper templateMapper;
     private final GameTokenMapper tokenMapper;
+    private final Clock clock;
+    private final TaskWorkerProperties workerProperties;
 
     public ScheduledTaskService(ScheduledTaskMapper taskMapper, ScheduledTaskTargetMapper targetMapper,
-                                TaskTemplateMapper templateMapper, GameTokenMapper tokenMapper) {
+                                TaskTemplateMapper templateMapper, GameTokenMapper tokenMapper,
+                                Clock clock, TaskWorkerProperties workerProperties) {
         this.taskMapper = taskMapper;
         this.targetMapper = targetMapper;
         this.templateMapper = templateMapper;
         this.tokenMapper = tokenMapper;
+        this.clock = clock;
+        this.workerProperties = workerProperties;
     }
 
     public List<ScheduledTaskView> list(UUID userId) {
-        List<ScheduledTaskEntity> tasks = taskMapper.findByUserId(userId);
+        return list(userId, false);
+    }
+
+    /** includeArchived 仅供历史执行记录筛选使用；默认列表不包含已删除计划。 */
+    public List<ScheduledTaskView> list(UUID userId, boolean includeArchived) {
+        List<ScheduledTaskEntity> tasks = includeArchived
+                ? taskMapper.findByUserIdIncludingArchived(userId)
+                : taskMapper.findByUserId(userId);
         Map<UUID, List<UUID>> targetsByTask = targetMapper.findByUser(userId).stream()
                 .collect(Collectors.groupingBy(ScheduledTaskTargetEntity::getTaskId,
                         LinkedHashMap::new,
@@ -94,7 +111,10 @@ public class ScheduledTaskService {
     @Transactional
     public void delete(UUID userId, UUID taskId) {
         requireOwnedTask(userId, taskId);
-        taskMapper.deleteOwned(taskId, userId);
+        ThrowUtils.throwIf(taskMapper.archiveOwned(taskId, userId) == 0,
+                ErrorCode.SCHEDULED_TASK_NOT_FOUND);
+        // 目标绑定不再需要；已生成的 Run/步骤/日志保留为历史。
+        targetMapper.deleteAllForTask(taskId, userId);
     }
 
     @Transactional
@@ -149,8 +169,20 @@ public class ScheduledTaskService {
         return task;
     }
 
-    private static ScheduledTaskView toView(ScheduledTaskEntity task, List<UUID> targets) {
+    private ScheduledTaskView toView(ScheduledTaskEntity task, List<UUID> targets) {
+        ZoneId cronZone = workerProperties.resolveCronZone();
+        CronExpression cron = CronExpression.parse(task.getCron());
+        ZonedDateTime cursor = ZonedDateTime.now(clock).withZoneSameInstant(cronZone);
+        List<OffsetDateTime> nextRunTimes = new ArrayList<>(3);
+        for (int i = 0; i < 3; i++) {
+            cursor = cron.next(cursor);
+            if (cursor == null) {
+                break;
+            }
+            nextRunTimes.add(cursor.toOffsetDateTime());
+        }
         return new ScheduledTaskView(task.getId(), task.getTemplateId(), task.getCron(),
-                task.getStatus(), List.copyOf(targets), task.getCreatedAt(), task.getUpdatedAt());
+                cronZone.getId(), List.copyOf(nextRunTimes), task.getStatus(),
+                List.copyOf(targets), task.getCreatedAt(), task.getUpdatedAt());
     }
 }

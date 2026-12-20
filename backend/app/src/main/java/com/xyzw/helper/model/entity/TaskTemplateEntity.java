@@ -19,4 +19,6 @@ public class TaskTemplateEntity {
     private String config;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
+    /** 软删除时间；仅列表/编辑查询过滤，历史 Run 仍可读取模板快照。 */
+    private OffsetDateTime deletedAt;
 }

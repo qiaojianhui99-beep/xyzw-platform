@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -34,9 +35,11 @@ public class TaskTemplateController {
     }
 
     @GetMapping
-    @Operation(summary = "模板列表")
-    public ApiResponse<List<TaskTemplateView>> list(@AuthenticationPrincipal AuthPrincipal principal) {
-        return ApiResponse.ok(taskTemplateService.list(principal.userId()));
+    @Operation(summary = "模板列表（默认隐藏已删除；includeDeleted=true 供历史 Run 展示）")
+    public ApiResponse<List<TaskTemplateView>> list(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @RequestParam(defaultValue = "false") boolean includeDeleted) {
+        return ApiResponse.ok(taskTemplateService.list(principal.userId(), includeDeleted));
     }
 
     @PostMapping

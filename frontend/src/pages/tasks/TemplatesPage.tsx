@@ -95,7 +95,7 @@ export function TemplatesPage() {
 
   const templatesQuery = useQuery({
     queryKey: queryKeys.taskTemplates,
-    queryFn: tasksApi.listTemplates,
+    queryFn: () => tasksApi.listTemplates(),
   })
 
   const templates = useMemo(() => templatesQuery.data ?? [], [templatesQuery.data])

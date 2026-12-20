@@ -18,11 +18,15 @@ import com.xyzw.helper.model.entity.GameTokenEntity;
 import com.xyzw.helper.model.entity.ScheduledTaskEntity;
 import com.xyzw.helper.model.entity.TaskTemplateEntity;
 import com.xyzw.helper.security.TokenCipher;
+import com.xyzw.helper.task.TaskWorkerProperties;
 import com.xyzw.helper.security.TokenRevealRateLimiter;
 import com.xyzw.helper.support.AuditRecorder;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.ObjectMapper;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 
@@ -48,7 +52,8 @@ class ConcurrentUpdateNotFoundTest {
         ScheduledTaskTargetMapper targetMapper = mock(ScheduledTaskTargetMapper.class);
         TaskTemplateMapper templateMapper = mock(TaskTemplateMapper.class);
         GameTokenMapper tokenMapper = mock(GameTokenMapper.class);
-        ScheduledTaskService service = new ScheduledTaskService(taskMapper, targetMapper, templateMapper, tokenMapper);
+        ScheduledTaskService service = new ScheduledTaskService(taskMapper, targetMapper, templateMapper, tokenMapper,
+                Clock.fixed(Instant.parse("2026-12-19T08:00:00Z"), ZoneOffset.UTC), new TaskWorkerProperties());
 
         UUID taskId = UUID.randomUUID();
         UUID templateId = UUID.randomUUID();
@@ -124,11 +129,12 @@ class ConcurrentUpdateNotFoundTest {
         GameTokenMapper tokenMapper = mock(GameTokenMapper.class);
         TokenGroupMapper groupMapper = mock(TokenGroupMapper.class);
         TokenGroupMemberMapper memberMapper = mock(TokenGroupMemberMapper.class);
+        GameRoleMapper gameRoleMapper = mock(GameRoleMapper.class);
         TokenCipher tokenCipher = mock(TokenCipher.class);
         TokenRevealRateLimiter rateLimiter = mock(TokenRevealRateLimiter.class);
         AuditRecorder auditRecorder = mock(AuditRecorder.class);
         TokenVaultService service = new TokenVaultService(tokenMapper, groupMapper, memberMapper,
-                tokenCipher, rateLimiter, auditRecorder);
+                gameRoleMapper, tokenCipher, rateLimiter, auditRecorder);
 
         UUID tokenId = UUID.randomUUID();
         GameTokenEntity existing = new GameTokenEntity();
