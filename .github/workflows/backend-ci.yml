@@ -5,11 +5,13 @@ on:
     branches: [main]
     paths:
       - 'backend/**'
+      - 'docs/api/openapi-v1.json'
       - '.github/workflows/backend-ci.yml'
       - '.gitattributes'
   pull_request:
     paths:
       - 'backend/**'
+      - 'docs/api/openapi-v1.json'
       - '.github/workflows/backend-ci.yml'
       - '.gitattributes'
   workflow_dispatch:

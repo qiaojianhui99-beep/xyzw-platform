@@ -243,14 +243,27 @@ class BatchRunDataConsistencyIntegrationTest {
         schemaJdbc.update("INSERT INTO scheduled_tasks (id, user_id, template_id, cron, status) VALUES (?, ?, ?, '0 0 8 * * *', 'ENABLED')", taskId, userId, tplId);
         schemaJdbc.update("INSERT INTO scheduled_task_runs (id, task_id, scheduled_for, status) VALUES (?, ?, now(), 'SUCCEEDED')", legacyRunId, taskId);
 
-        // Step 2: Upgrade from V9 -> V10 (notifications) -> V11 (soft delete) -> V12 (batch_runs)
-        Flyway flywayV12 = Flyway.configure()
+        // Step 2: Upgrade from V9 -> V10 (notifications) -> V11 (soft delete) -> V12 (batch_runs) -> V13 (retention indexes)
+        Flyway flywayLatest = Flyway.configure()
                 .dataSource(ds)
                 .schemas(schema)
                 .locations("classpath:db/migration")
-                .target("12")
                 .load();
-        assertEquals(3, flywayV12.migrate().migrationsExecuted, "应顺序执行 V10、V11、V12 共 3 个增量迁移");
+        assertEquals(4, flywayLatest.migrate().migrationsExecuted, "应顺序执行 V10、V11、V12、V13 共 4 个增量迁移");
+
+        // Verify V13 retention indexes exist
+        String runsIdxDef = schemaJdbc.queryForObject(
+                "SELECT indexdef FROM pg_indexes WHERE schemaname = ? AND indexname = 'idx_runs_retention'",
+                String.class, schema);
+        assertNotNull(runsIdxDef);
+        assertTrue(runsIdxDef.contains("finished_at") && runsIdxDef.contains("SUCCEEDED"),
+                "idx_runs_retention 应为终态部分索引: " + runsIdxDef);
+        String auditIdxDef = schemaJdbc.queryForObject(
+                "SELECT indexdef FROM pg_indexes WHERE schemaname = ? AND indexname = 'idx_audit_retention'",
+                String.class, schema);
+        assertNotNull(auditIdxDef);
+        assertTrue(auditIdxDef.contains("created_at") && auditIdxDef.contains("id"),
+                "idx_audit_retention 应包含 (created_at, id): " + auditIdxDef);
 
         // Verify legacy row preserved and V10/V11/V12 schema features active
         assertEquals(1, schemaJdbc.queryForObject(

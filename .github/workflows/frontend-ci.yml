@@ -5,11 +5,13 @@ on:
     branches: [main]
     paths:
       - 'frontend/**'
+      - 'docs/api/openapi-v1.json'
       - '.github/workflows/frontend-ci.yml'
       - '.gitattributes'
   pull_request:
     paths:
       - 'frontend/**'
+      - 'docs/api/openapi-v1.json'
       - '.github/workflows/frontend-ci.yml'
       - '.gitattributes'
   workflow_dispatch:
@@ -40,6 +42,10 @@ jobs:
           cache-dependency-path: frontend/pnpm-lock.yaml
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
+      - name: Verify api.gen.ts matches docs/api/openapi-v1.json (zero drift)
+        run: |
+          pnpm generate:api
+          git diff --exit-code -- src/types/api.gen.ts
       - name: Lint
         run: pnpm lint
       - name: Typecheck
