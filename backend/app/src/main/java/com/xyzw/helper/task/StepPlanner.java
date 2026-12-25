@@ -26,7 +26,12 @@ public final class StepPlanner {
     public static final int MAX_STEPS = 50;
     public static final int MAX_REPEAT = 20;
 
-    public static final Set<String> PRESET_GAME_ACTIONS = Set.of(
+    public static final Set<String> PRESET_GAME_ACTIONS = gameActions();
+
+    private static Set<String> gameActions() {
+        var kinds = new LinkedHashSet<>(Set.of(
+            "study_quiz", "bottle_reset", "bottle_collect", "camp_claim", "arena_battle",
+            "weird_merge", "weird_free", "push_levels", "use_torch", "legion_overview",
             "daily_routine",
             "hang_up_claim",
             "game_sign_in",
@@ -46,12 +51,38 @@ public final class StepPlanner {
             "boss_tower",
             "camp_challenge",
             "legacy_claim"
-    );
+        ));
+        kinds.addAll(ActivityActions.KINDS);
+        kinds.addAll(ResourceActions.KINDS);
+        return Set.copyOf(kinds);
+    }
+
+    private static final Set<String> RETIRED_ACTIONS = Set.of(
+            "football_preview", "apex_preview", "war_cheer_preview",
+            "batchfootballbet", "batchapexguess", "openwarguessmodal");
+
+    public static boolean retiredAction(String action) {
+        return action != null && RETIRED_ACTIONS.contains(action.strip().toLowerCase(Locale.ROOT));
+    }
+
+    public static boolean manualOnly(String action) {
+        return "legion_overview".equals(action) || "push_levels".equals(action) || "use_torch".equals(action)
+                || ActivityActions.MANUAL_ONLY.contains(action) || ResourceActions.MANUAL_ONLY.contains(action);
+    }
+
+    public static void validateAction(String action, Map<String, Object> params, boolean manual) {
+        if (!PRESET_GAME_ACTIONS.contains(action)) throw new StepExecutionException("未知任务类型");
+        if (manualOnly(action) && !manual) throw new StepExecutionException("此功能仅允许单次手动执行");
+        if (ResourceActions.KINDS.contains(action)) ResourceActions.validate(action, params);
+        if (ActivityActions.KINDS.contains(action)) ActivityActions.validate(action, params);
+        BatchValidation.check(action, params);
+    }
 
     private StepPlanner() {
     }
 
     public static List<StepDefinition> plan(String kind, String configJson, ObjectMapper objectMapper) {
+        if (retiredAction(kind)) throw new IllegalArgumentException("任务功能已下线");
         JsonNode root = null;
         if (configJson != null && !configJson.isBlank()) {
             try {
@@ -73,6 +104,9 @@ public final class StepPlanner {
                 String explicitType = text(stepNode, "type", null);
                 String action = text(stepNode, "action", null);
                 String type = explicitType != null ? explicitType : (action != null ? "game_action" : "mock");
+                if (retiredAction(action) || ("game_action".equalsIgnoreCase(type) && retiredAction(name))) {
+                    throw new IllegalArgumentException("步骤包含已下线功能");
+                }
                 long sleepMs = longValue(stepNode, "sleepMs", longValue(stepNode, "durationMs", 0L));
                 if (sleepMs < 0) {
                     throw new IllegalArgumentException("步骤 sleepMs 不能为负数");

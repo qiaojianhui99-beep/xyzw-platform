@@ -13,6 +13,8 @@ public class ScheduledTaskRunEntity {
     @Id
     private UUID id;
     private UUID taskId;
+    private UUID batchUserId;
+    private String batchConfig;
     private OffsetDateTime scheduledFor;
     private String status;
     private String workerId;

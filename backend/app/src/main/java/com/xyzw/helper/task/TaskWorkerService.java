@@ -7,6 +7,7 @@ import com.xyzw.helper.mapper.ScheduledTaskTargetMapper;
 import com.xyzw.helper.mapper.TaskRunStepMapper;
 import com.xyzw.helper.mapper.TaskTemplateMapper;
 import com.xyzw.helper.metrics.XyzwMetrics;
+import com.xyzw.helper.model.dto.BatchRunRequest;
 import com.xyzw.helper.notification.NotificationEventService;
 import com.xyzw.helper.model.entity.ScheduledTaskEntity;
 import com.xyzw.helper.model.entity.ScheduledTaskRunEntity;
@@ -20,10 +21,13 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -82,7 +86,7 @@ public class TaskWorkerService {
     @Transactional
     public ScheduledTaskRunEntity claimNext(String workerId) {
         OffsetDateTime now = OffsetDateTime.now();
-        ScheduledTaskRunEntity candidate = runMapper.lockNextClaimable(now);
+        ScheduledTaskRunEntity candidate = runMapper.lockNextClaimable(now, properties.isBatchOnly());
         if (candidate == null) {
             return null;
         }
@@ -109,28 +113,42 @@ public class TaskWorkerService {
         AtomicBoolean leaseActive = new AtomicBoolean(true);
         ScheduledExecutorService renewer = startLeaseRenewer(runId, workerId, leaseActive);
         try {
-            ScheduledTaskEntity task = taskMapper.findById(run.getTaskId());
-            if (task == null) {
-                logWriter.append(runId, "ERROR", "Scheduled task no longer exists");
-                finishOwned(runId, workerId, "FAILED");
-                return;
-            }
-            // 允许已完成软删除的模板：已生成/运行中的 Run 仍需按其快照收尾并保留历史。
-            TaskTemplateEntity template = templateMapper.findById(task.getTemplateId());
-            if (template == null) {
-                logWriter.append(runId, "ERROR", "Task template no longer exists");
-                finishOwned(runId, workerId, "FAILED");
-                return;
-            }
+            boolean accountResults = run.getBatchUserId() != null;
+            UUID userId;
             List<StepDefinition> plan;
-            try {
-                plan = StepPlanner.plan(template.getKind(), template.getConfig(), objectMapper);
-            } catch (IllegalArgumentException e) {
-                logWriter.append(runId, "ERROR", "Invalid task template config: " + e.getMessage());
-                finishOwned(runId, workerId, "FAILED");
-                return;
+            List<UUID> targetTokenIds;
+            if (run.getBatchUserId() != null) {
+                userId = run.getBatchUserId();
+                BatchRunRequest batch = objectMapper.readValue(run.getBatchConfig(), BatchRunRequest.class);
+                targetTokenIds = batch.targetTokenIds();
+                plan = batch.actions().stream().map(action ->
+                        new StepDefinition(action.action(), "game_action", 0, false, false, null,
+                                action.params(), action.action(), Set.of(), 1, 0)).toList();
+            } else {
+                ScheduledTaskEntity task = taskMapper.findById(run.getTaskId());
+                if (task == null) {
+                    logWriter.append(runId, "ERROR", "Scheduled task no longer exists");
+                    finishOwned(runId, workerId, "FAILED");
+                    return;
+                }
+                userId = task.getUserId();
+                // 允许已完成软删除的模板：已生成/运行中的 Run 仍需按其快照收尾并保留历史。
+                TaskTemplateEntity template = templateMapper.findById(task.getTemplateId());
+                if (template == null) {
+                    logWriter.append(runId, "ERROR", "Task template no longer exists");
+                    finishOwned(runId, workerId, "FAILED");
+                    return;
+                }
+                try {
+                    accountResults = "batch_daily".equals(template.getKind());
+                    plan = StepPlanner.plan(template.getKind(), template.getConfig(), objectMapper);
+                } catch (IllegalArgumentException e) {
+                    logWriter.append(runId, "ERROR", "Invalid task template config: " + e.getMessage());
+                    finishOwned(runId, workerId, "FAILED");
+                    return;
+                }
+                targetTokenIds = targetMapper.findTokenIdsByTask(task.getId(), userId);
             }
-            List<UUID> targetTokenIds = targetMapper.findTokenIdsByTask(task.getId(), task.getUserId());
             logWriter.append(runId, "INFO", "Run started by worker " + workerId
                     + " (steps=" + plan.size() + ", targets=" + targetTokenIds.size() + ")");
 
@@ -147,7 +165,29 @@ public class TaskWorkerService {
                 return;
             }
             try (accountLocks;
-                 GameSessionManager.RunSessionScope sessionScope = gameSessionManager.openScope(task.getUserId())) {
+                 GameSessionManager.RunSessionScope sessionScope = gameSessionManager.openScope(userId)) {
+                if (accountResults) {
+                    runBatch(run, userId, targetTokenIds, plan, stepByNo, sessionScope, workerId, accountLocks,
+                            new java.util.function.BooleanSupplier() {
+                                private long nextCheck;
+
+                                @Override
+                                public boolean getAsBoolean() {
+                                    if (!leaseActive.get() || !accountLocks.isHeld()) {
+                                        return false;
+                                    }
+                                    long now = System.nanoTime();
+                                    if (nextCheck == 0 || now - nextCheck >= 0) {
+                                        if (!isLeaseHeld(runId, workerId)) {
+                                            return false;
+                                        }
+                                        nextCheck = now + TimeUnit.MILLISECONDS.toNanos(250);
+                                    }
+                                    return true;
+                                }
+                            });
+                    return;
+                }
                 for (int i = 0; i < plan.size(); i++) {
                     int stepNo = i + 1;
                     StepDefinition definition = plan.get(i);
@@ -171,7 +211,7 @@ public class TaskWorkerService {
                     }
 
                     StepContext context = new StepContext(
-                            runId, task.getId(), task.getUserId(), stepNo, definition.name(),
+                            runId, run.getTaskId(), userId, stepNo, definition.name(),
                             () -> leaseActive.get() && accountLocks.isHeld(),
                             targetTokenIds, sessionScope,
                             (level, msg) -> logWriter.append(runId, level, msg));
@@ -180,6 +220,9 @@ public class TaskWorkerService {
                         writeStepResult(step, "SUCCEEDED", stepNo, definition.name());
                         logWriter.append(runId, "INFO", "Step " + stepNo + " (" + definition.name() + ") succeeded: "
                                 + summary);
+                    } catch (ActionSkipped e) {
+                        writeStepResult(step, "SUCCEEDED", stepNo, definition.name(), "SKIPPED");
+                        logWriter.append(runId, "INFO", "已跳过：" + e.getMessage());
                     } catch (RunCanceledException e) {
                         if (!accountLocks.isHeld()) {
                             writeStepResult(step, "FAILED", stepNo, definition.name(), "ACCOUNT_LOCK_LOST");
@@ -244,7 +287,7 @@ public class TaskWorkerService {
     /** 租约过期回收：RUNNING → TIMEOUT，并把运行中的步骤标为 UNKNOWN，防止盲目重发。 */
     @Transactional
     public int reclaimExpiredRuns(OffsetDateTime now) {
-        List<ScheduledTaskRunEntity> expired = runMapper.lockExpiredRunning(now);
+        List<ScheduledTaskRunEntity> expired = runMapper.lockExpiredRunning(now, properties.isBatchOnly());
         int reclaimed = 0;
         for (ScheduledTaskRunEntity run : expired) {
             List<TaskRunStepEntity> steps = stepMapper.findByRunId(run.getId());
@@ -262,6 +305,110 @@ public class TaskWorkerService {
             }
         }
         return reclaimed;
+    }
+
+    /** 每个步骤记录分账号结果。该账号失败后，不再执行依赖前序结果的动作。 */
+    private void runBatch(ScheduledTaskRunEntity run, UUID userId, List<UUID> targets,
+                          List<StepDefinition> plan, Map<Integer, TaskRunStepEntity> steps,
+                          GameSessionManager.RunSessionScope sessions, String workerId,
+                          RedisAccountLockService.AcquiredLocks accountLocks,
+                          java.util.function.BooleanSupplier valid) {
+        UUID id = run.getId();
+        var blocked = new HashSet<UUID>();
+        if (targets.isEmpty()) {
+            throw new StepExecutionException("无可用账号");
+        }
+        for (var def : plan) {
+            StepPlanner.validateAction(def.action(), def.params(), run.getTaskId() == null);
+        }
+        for (int i = 0; i < plan.size(); i++) {
+            int no = i + 1;
+            var step = steps.get(no);
+            var def = plan.get(i);
+            if (!"PENDING".equals(step.getStatus())) {
+                logWriter.append(id, "WARN", "已有执行检查点，停止重复执行");
+                finishOwned(id, workerId, "FAILED");
+                return;
+            }
+            var results = new ArrayList<Map<String, Object>>();
+            String outcome = "SUCCEEDED";
+            stepMapper.markRunning(step.getId());
+            boolean unknownRecorded = false;
+            for (var tokenId : targets) {
+                String status;
+                StepContext context = null;
+                try {
+                    if (!valid.getAsBoolean() || !isLeaseHeld(id, workerId)) {
+                        throw new RunCanceledException("执行已中止");
+                    }
+                    if (blocked.contains(tokenId)) {
+                        status = "NOT_RUN";
+                    } else {
+                        context = new StepContext(id, run.getTaskId(), userId, no, def.name(), valid,
+                                List.of(tokenId), sessions, (level, text) -> logWriter.append(id, level, text));
+                        stepExecutor.execute(context, def);
+                        status = "SUCCEEDED";
+                    }
+                } catch (ActionSkipped e) {
+                    status = "SKIPPED";
+                    logWriter.append(id, "INFO", def.action() + " 跳过：" + e.getMessage());
+                } catch (RunCanceledException e) {
+                    Map<String, Long> partial = context == null ? Map.of() : context.metrics();
+                    if (!accountLocks.isHeld()) {
+                        results.add(Map.of("tokenId", tokenId, "status", "FAILED", "metrics", partial));
+                        batchCheckpoint(step, def, results, "FAILED");
+                        logWriter.append(id, "ERROR", "步骤 " + no + " " + def.action() + " failed: ACCOUNT_LOCK_LOST");
+                        finishOwned(id, workerId, "FAILED");
+                        return;
+                    }
+                    results.add(Map.of("tokenId", tokenId, "status", "CANCELED", "metrics", partial));
+                    batchCheckpoint(step, def, results, "CANCELED");
+                    handleInactiveRun(id, workerId);
+                    finishOwned(id, workerId, "FAILED");
+                    return;
+                } catch (StepUnknownResultException | StepExecutionException e) {
+                    boolean isUnknown = e instanceof StepUnknownResultException;
+                    status = isUnknown ? "UNKNOWN" : "FAILED";
+                    blocked.add(tokenId);
+                    if (!"UNKNOWN".equals(outcome)) {
+                        outcome = status;
+                    }
+                    if (isUnknown) {
+                        metrics.recordStepUnknown(def.action(), 1);
+                        if (!unknownRecorded) {
+                            notificationEventService.enqueueStepUnknown(id, no, def.action());
+                            unknownRecorded = true;
+                        }
+                    }
+                    logWriter.append(id, "ERROR", def.action() + " " + status + " " + e.getMessage());
+                }
+                Map<String, Long> metricsMap = context == null ? Map.of() : context.metrics();
+                results.add(Map.of("tokenId", tokenId, "status", status, "metrics", metricsMap));
+                if (results.size() < targets.size()) {
+                    batchCheckpoint(step, def, results, "RUNNING");
+                }
+            }
+            if (results.stream().allMatch(r -> "NOT_RUN".equals(r.get("status")))) {
+                outcome = "CANCELED";
+            }
+            batchCheckpoint(step, def, results, outcome);
+            logWriter.append(id, "INFO", "步骤 " + no + " " + def.action() + " " + outcome);
+        }
+        if (!accountLocks.isHeld()) {
+            logWriter.append(id, "ERROR", "Run failed: ACCOUNT_LOCK_LOST");
+            finishOwned(id, workerId, "FAILED");
+            return;
+        }
+        String status = blocked.isEmpty() ? "SUCCEEDED" : "FAILED";
+        logWriter.append(id, blocked.isEmpty() ? "INFO" : "ERROR",
+                "执行结束，异常账号 " + blocked.size() + " / " + targets.size());
+        finishOwned(id, workerId, status);
+    }
+
+    private void batchCheckpoint(TaskRunStepEntity step, StepDefinition def,
+                                 List<Map<String, Object>> results, String status) {
+        stepMapper.updateStatusAndCheckpoint(step.getId(), status,
+                objectMapper.writeValueAsString(Map.of("action", def.action(), "accounts", results)));
     }
 
     public boolean isLeaseHeld(UUID runId, String workerId) {

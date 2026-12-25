@@ -72,13 +72,15 @@ public class TaskWorkerRuntime implements SmartLifecycle {
         long schedulerMs = Math.max(100, properties.getSchedulerInterval().toMillis());
         long leaseReapMs = Math.max(500, properties.getLeaseDuration().toMillis() / 3);
 
-        executor.scheduleWithFixedDelay(() -> {
-            try {
-                schedulerService.scheduleDueRuns();
-            } catch (RuntimeException e) {
-                log.warn("Worker 调度扫描异常", e);
-            }
-        }, 0, schedulerMs, TimeUnit.MILLISECONDS);
+        if (!properties.isBatchOnly()) {
+            executor.scheduleWithFixedDelay(() -> {
+                try {
+                    schedulerService.scheduleDueRuns();
+                } catch (RuntimeException e) {
+                    log.warn("Worker 调度扫描异常", e);
+                }
+            }, 0, schedulerMs, TimeUnit.MILLISECONDS);
+        }
 
         executor.scheduleWithFixedDelay(() -> {
             try {

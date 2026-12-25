@@ -111,6 +111,7 @@ public final class JdkWebSocketGameSession implements GameSession {
     private final AtomicLong wireSeq = new AtomicLong(0L);
     private final AtomicLong serverTime = new AtomicLong(0L);
     private final ConcurrentHashMap<Long, PendingRequest> pendingBySeq = new ConcurrentHashMap<>();
+    private volatile String fatalSessionReason;
 
     private record PendingRequest(long seq, String cmd, CompletableFuture<GameCommandResult> future) {
     }
@@ -162,6 +163,10 @@ public final class JdkWebSocketGameSession implements GameSession {
             throw new GameCommandFailedException("游戏命令名不能为空");
         }
         if (!isOpen()) {
+            String fatal = fatalSessionReason;
+            if (fatal != null) {
+                throw new GameCommandFailedException("游戏会话已失效（请重新扫码登录）: " + fatal);
+            }
             throw new GameCommandFailedException("游戏连接已关闭，无法发送命令: " + cmd);
         }
         Duration effectiveTimeout = timeout != null ? timeout : defaultCommandTimeout;
@@ -173,6 +178,10 @@ public final class JdkWebSocketGameSession implements GameSession {
 
         synchronized (sendLock) {
             if (!isOpen()) {
+                String fatal = fatalSessionReason;
+                if (fatal != null) {
+                    throw new GameCommandFailedException("游戏会话已失效（请重新扫码登录）: " + fatal);
+                }
                 throw new GameCommandFailedException("游戏连接已关闭，无法发送命令: " + cmd);
             }
             assignedSeq = wireSeq.get() + 1;
@@ -357,6 +366,19 @@ public final class JdkWebSocketGameSession implements GameSession {
             serverTime.set(incomingTime);
         }
 
+        if ("_sys/fatal".equalsIgnoreCase(message.cmd())) {
+            String hint = extractHint(message);
+            String desc = hint != null ? hint : GameErrorCodes.describe(message.code(), null);
+            fatalSessionReason = desc;
+            open.set(false);
+            if (GameErrorCodes.isFatalCloseReason(desc) || GameErrorCodes.isSessionFatalCode(message.code())) {
+                notifyFatalClose();
+            }
+            failAllPending(new GameCommandFailedException(message.code(),
+                    "游戏会话已失效（请重新扫码登录）: " + desc));
+            return;
+        }
+
         PendingRequest matched = matchPendingRequest(message);
         if (matched == null) {
             return;
@@ -480,6 +502,11 @@ public final class JdkWebSocketGameSession implements GameSession {
         @Override
         public CompletionStage<?> onClose(WebSocket ws, int statusCode, String reason) {
             open.set(false);
+            String fatalReason = fatalSessionReason;
+            if (fatalReason != null) {
+                failAllPending(new GameCommandFailedException("游戏会话已失效（请重新扫码登录）: " + fatalReason));
+                return null;
+            }
             boolean fatal = GameErrorCodes.isFatalCloseReason(reason);
             if (fatal) {
                 notifyFatalClose();

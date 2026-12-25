@@ -97,11 +97,23 @@ public class GameActionExecutor {
         Map<String, Object> params = step.params() == null ? Map.of() : step.params();
         Duration timeout = step.timeoutMs() > 0 ? Duration.ofMillis(step.timeoutMs()) : null;
 
+        if (context.taskId() != null && StepPlanner.manualOnly(normalized)) {
+            throw new StepExecutionException("此功能仅支持手动执行");
+        }
         int completedAccounts = 0;
         for (UUID tokenId : targets) {
             context.checkActive();
             GameSessionManager.AccountSession account = acquireAccount(context, tokenId);
-            runPresetForAccount(context, account, normalized, params, timeout);
+            try {
+                runPresetForAccount(context, account, normalized, params, timeout);
+            } catch (ActionSkipped skipped) {
+                if (context.taskId() == null || targets.size() == 1) {
+                    context.log("INFO", "[" + account.accountName() + "] " + skipped.getMessage());
+                    throw skipped;
+                }
+                context.log("INFO", "[" + account.accountName() + "] 跳过 " + skipped.getMessage());
+                continue;
+            }
             completedAccounts++;
         }
         return "game_action=" + normalized + " accounts=" + completedAccounts + "/" + targets.size();
@@ -112,7 +124,41 @@ public class GameActionExecutor {
                                      String action,
                                      Map<String, Object> params,
                                      Duration timeout) {
+        if (ResourceActions.KINDS.contains(action)) {
+            ResourceActions.execute(action, params, operations(context, account, timeout));
+            return;
+        }
+        if (ActivityActions.KINDS.contains(action)) {
+            ActivityActions.execute(action, params, operations(context, account, timeout));
+            return;
+        }
         switch (action) {
+            case "legion_overview" -> LegionOverview.read(operations(context, account, timeout));
+            case "study_quiz" -> StudyQuiz.run(operations(context, account, timeout),
+                    boolParam(params, "claimRewards", true));
+            case "arena_battle" -> operations(context, account, timeout).arena(
+                    strictIntParam(params, "count", 3, 1, 3), strictIntParam(params, "formationId", 1, 1, 6));
+            case "weird_free" -> claimWeirdFreeEnergy(context, account, timeout);
+            case "weird_merge" -> runWeirdMergeItems(context, account,
+                    strictIntParam(params, "maxMergeRounds", 20, 1, 20), timeout);
+            case "camp_claim" -> {
+                if (claimCampTasks(context, account, timeout) == 0) {
+                    throw new ActionSkipped("没有可领的营地任务奖励");
+                }
+            }
+            case "bottle_reset" -> {
+                var ops = operations(context, account, timeout);
+                ops.send("bottlehelper_stop", Map.of());
+                ops.send("bottlehelper_start", Map.of());
+                ops.log("INFO", "已重置盐罐计时");
+            }
+            case "bottle_collect" -> operations(context, account, timeout).send("bottlehelper_claim", Map.of());
+            case "push_levels" -> LevelActions.push(operations(context, account, timeout),
+                    strictIntParam(params, "maxLevels", 10, 1, 100),
+                    strictIntParam(params, "maxRetries", 2, 0, 10));
+            case "use_torch" -> LevelActions.torch(operations(context, account, timeout),
+                    strictIntParam(params, "itemId", 1008, 1008, 1010),
+                    strictIntParam(params, "quantity", 1, 1, 999));
             case "role_sync" -> runRoleSync(context, account, timeout);
             case "game_sign_in", "sign_in" -> runSignIn(context, account, timeout);
             case "club_sign_in" -> runSingleIdempotent(context, account, "legion_signin", Map.of(),
@@ -140,10 +186,90 @@ public class GameActionExecutor {
         }
     }
 
+    private BatchOps operations(StepContext ctx, GameSessionManager.AccountSession account, Duration timeout) {
+        return new BatchOps() {
+            @Override
+            public Map<String, Object> send(String cmd, Map<String, Object> params) {
+                var outcome = sendWithHandling(ctx, account, cmd, params, timeout,
+                        Set.of(200160, 2100010, 2300070, 600020), true);
+                pauseBetweenCommands(ctx);
+                if (outcome.skipped()) {
+                    throw new ActionSkipped(cmd + " " + outcome.skipReason());
+                }
+                return outcome.result().bodyMap();
+            }
+
+            @Override
+            public Map<String, Object> role() {
+                return asMap(send("role_getroleinfo", Map.of()).get("role"));
+            }
+
+            @Override
+            public long serverTime() {
+                return account.session().serverTime();
+            }
+
+            @Override
+            public void log(String level, String message) {
+                ctx.log(level, "[" + account.accountName() + "] " + message);
+            }
+
+            @Override
+            public void sleep(long ms) {
+                ctx.sleep(ms);
+            }
+
+            @Override
+            public void metric(String key, long value) {
+                ctx.metric(key, value);
+            }
+
+            @Override
+            public void formation(int id, String label, Runnable action) {
+                runFormationScoped(ctx, account, id, timeout, label, action);
+            }
+
+            @Override
+            public void fish(int count, int fishType, boolean claimExchange) {
+                runBatchFish(ctx, account, Map.of("count", count, "fishType", fishType,
+                        "claimExchange", claimExchange), timeout);
+            }
+
+            @Override
+            public void arena(int count, int formation) {
+                var info = role();
+                if (!DailyBossAndArenaSupport.isArenaOpen(serverTime())) {
+                    throw new ActionSkipped("竞技场未开放");
+                }
+                int battles = Math.min(count, DailyRoutineState.arenaTicketCount(info));
+                if (battles < 1) {
+                    throw new ActionSkipped("竞技场门票不足");
+                }
+                runArenaBattles(ctx, account, formation, timeout, battles);
+            }
+        };
+    }
+
     private Map<String, Object> runRoleSync(StepContext context,
                                             GameSessionManager.AccountSession account,
                                             Duration timeout) {
-        return fetchRole(context, account, timeout, true);
+        var role = fetchRole(context, account, timeout, true);
+        for (String key : List.of("level", "power", "levelId")) {
+            Long value = BatchActionSupport.integralLongOrNull(role.get(key));
+            if (value != null && value >= 0) {
+                context.metric(key, value);
+            }
+        }
+        var items = BatchActionSupport.map(role.get("items"));
+        for (int id : List.of(1005, 1007, 1008, 1009, 1010, 1011, 1012, 2001, 2002, 2003, 2004)) {
+            if (BatchActionSupport.lookup(items, id) instanceof Map<?, ?> item) {
+                Long quantity = BatchActionSupport.integralLongOrNull(item.get("quantity"));
+                if (quantity != null && quantity >= 0) {
+                    context.metric("item" + id, quantity);
+                }
+            }
+        }
+        return role;
     }
 
     private Map<String, Object> fetchRole(StepContext context,
@@ -438,8 +564,12 @@ public class GameActionExecutor {
     private void claimWeirdFreeEnergy(StepContext context,
                                       GameSessionManager.AccountSession account,
                                       Duration timeout) {
-        Map<String, Object> body = readBody(context, account, "mergebox_getinfo",
-                Map.of("actType", 1), timeout);
+        CommandOutcome infoOutcome = sendWithHandling(context, account, "mergebox_getinfo",
+                Map.of("actType", 1), timeout, Set.of(200160, 2100010), false);
+        if (infoOutcome.skipped()) {
+            throw new ActionSkipped("怪异塔未开启或活动未开放 (" + infoOutcome.skipReason() + ")");
+        }
+        Map<String, Object> body = infoOutcome.result() == null ? Map.of() : infoOutcome.result().bodyMap();
         Map<String, Object> mergeBox = BatchActionSupport.map(body.get("mergeBox"));
         long freeEnergy = BatchActionSupport.integralLong(
                 BatchActionSupport.lookup(mergeBox, "freeEnergy"), 0L, "服务器怪异塔免费能量无效");
@@ -568,8 +698,12 @@ public class GameActionExecutor {
         int completedRounds = 0;
         for (int round = 1; round <= maxMergeRounds; round++) {
             context.checkActive();
-            Map<String, Object> body = readBody(context, account, "mergebox_getinfo",
-                    Map.of("actType", 1), timeout);
+            CommandOutcome infoOutcome = sendWithHandling(context, account, "mergebox_getinfo",
+                    Map.of("actType", 1), timeout, Set.of(200160, 2100010), false);
+            if (infoOutcome.skipped()) {
+                throw new ActionSkipped("怪异塔未开启或活动未开放 (" + infoOutcome.skipReason() + ")");
+            }
+            Map<String, Object> body = infoOutcome.result() == null ? Map.of() : infoOutcome.result().bodyMap();
             BatchActionSupport.MergeBoxState state = BatchActionSupport.parseMergeBoxState(body);
 
             for (int taskId : state.pendingMergeTasks()) {
@@ -873,7 +1007,15 @@ public class GameActionExecutor {
         int boxCount = strictIntParam(params, "boxCount", 9, 0, 9);
 
         context.checkActive();
-        Map<String, Object> info = readBody(context, account, "bosstower_getinfo", Map.of(), timeout);
+        CommandOutcome infoOutcome = sendWithHandling(context, account, "bosstower_getinfo", Map.of(),
+                timeout, Set.of(200160, 2100010), false);
+        if (infoOutcome.skipped()) {
+            throw new ActionSkipped("咸王宝库未开启或活动未开放 (" + infoOutcome.skipReason() + ")");
+        }
+        Map<String, Object> info = infoOutcome.result() == null ? Map.of() : infoOutcome.result().bodyMap();
+        if (info.isEmpty() || !info.containsKey("bossTower")) {
+            throw new ActionSkipped("咸王宝库当前未开放或无进行中宝库");
+        }
         int towerId = BatchActionSupport.bossTowerId(info);
         if (!BatchActionSupport.bossTowerRangeAllows(towerRange, towerId)) {
             context.log("WARN", "[" + account.accountName() + "] 宝库当前层 " + towerId
@@ -978,7 +1120,12 @@ public class GameActionExecutor {
         pauseBetweenCommands(context);
 
         context.checkActive();
-        Map<String, Object> clubBody = readBody(context, account, "club_getinfo", Map.of(), timeout);
+        CommandOutcome clubOutcome = sendWithHandling(context, account, "club_getinfo", Map.of(),
+                timeout, Set.of(2300070, 200160, 2100010), false);
+        if (clubOutcome.skipped()) {
+            throw new ActionSkipped("未加入俱乐部或营地未开放 (" + clubOutcome.skipReason() + ")");
+        }
+        Map<String, Object> clubBody = clubOutcome.result() == null ? Map.of() : clubOutcome.result().bodyMap();
         long serverTime = account.session().serverTime();
         if (serverTime <= 0) {
             fetchRole(context, account, timeout, false);
@@ -1053,32 +1200,43 @@ public class GameActionExecutor {
 
         int claimedTasks = 0;
         if (claimTasks) {
-            context.checkActive();
-            Map<String, Object> refreshedClub = readBody(context, account, "club_getinfo", Map.of(), timeout);
-            BatchActionSupport.CampTaskClaimState claimState = BatchActionSupport.campTaskClaims(refreshedClub);
-            if (!claimState.available()) {
-                context.log("WARN", "[" + account.accountName()
-                        + "] club_getinfo.siege 缺少 taskProgress/taskClaimedMap，跳过营地任务领奖");
-            } else {
-                for (int confId : claimState.claimableConfIds()) {
-                    context.checkActive();
-                    Map<String, Object> claimParams = new LinkedHashMap<>();
-                    claimParams.put("confId", confId);
-                    BusinessOutcome outcome = sendBusinessCommand(context, account, "club_taskclaim",
-                            claimParams, timeout);
-                    if (outcome.businessCode() != null) {
-                        context.log("WARN", "[" + account.accountName() + "] 营地任务领奖被拒绝 confId="
-                                + confId + " code=" + outcome.businessCode());
-                    } else {
-                        claimedTasks++;
-                        context.log("INFO", "[" + account.accountName() + "] 营地任务领奖成功 confId=" + confId);
-                    }
-                    pauseBetweenCommands(context);
-                }
-            }
+            claimedTasks = claimCampTasks(context, account, timeout);
         }
         context.log("INFO", "[" + account.accountName() + "] 营地挑战结束 阵容=" + formationId
                 + " 挑战次数=" + attacksDone + " 今日已挑战=" + attackCnt + "/10 领奖=" + claimedTasks);
+    }
+
+    private int claimCampTasks(StepContext context, GameSessionManager.AccountSession account, Duration timeout) {
+        int claimedTasks = 0;
+        context.checkActive();
+        CommandOutcome clubOutcome = sendWithHandling(context, account, "club_getinfo",
+                Map.of(), timeout, Set.of(2300070, 200160, 2100010), false);
+        if (clubOutcome.skipped()) {
+            throw new ActionSkipped("未加入俱乐部或营地未开放 (" + clubOutcome.skipReason() + ")");
+        }
+        Map<String, Object> refreshedClub = clubOutcome.result() == null ? Map.of() : clubOutcome.result().bodyMap();
+        BatchActionSupport.CampTaskClaimState claimState = BatchActionSupport.campTaskClaims(refreshedClub);
+        if (!claimState.available()) {
+            context.log("WARN", "[" + account.accountName()
+                    + "] club_getinfo.siege 缺少 taskProgress/taskClaimedMap，跳过营地任务领奖");
+        } else {
+            for (int confId : claimState.claimableConfIds()) {
+                context.checkActive();
+                Map<String, Object> claimParams = new LinkedHashMap<>();
+                claimParams.put("confId", confId);
+                BusinessOutcome outcome = sendBusinessCommand(context, account, "club_taskclaim",
+                        claimParams, timeout);
+                if (outcome.businessCode() != null) {
+                    context.log("WARN", "[" + account.accountName() + "] 营地任务领奖被拒绝 confId="
+                            + confId + " code=" + outcome.businessCode());
+                } else {
+                    claimedTasks++;
+                    context.log("INFO", "[" + account.accountName() + "] 营地任务领奖成功 confId=" + confId);
+                }
+                pauseBetweenCommands(context);
+            }
+        }
+        return claimedTasks;
     }
     private void runDailyRoutine(StepContext context,
                                  GameSessionManager.AccountSession account,
@@ -1327,7 +1485,12 @@ public class GameActionExecutor {
             return;
         }
 
-        runFormationScoped(context, account, options.arenaFormation(), timeout, "竞技场", () -> {
+        runArenaBattles(context, account, options.arenaFormation(), timeout, battles);
+    }
+
+    private void runArenaBattles(StepContext context, GameSessionManager.AccountSession account,
+                                 int formation, Duration timeout, int battles) {
+        runFormationScoped(context, account, formation, timeout, "竞技场", () -> {
             CommandOutcome started = sendWithHandling(context, account, "arena_startarea", Map.of(),
                     timeout, ARENA_SKIP_CODES, true);
             if (started.skipped()) {
@@ -1466,9 +1629,15 @@ public class GameActionExecutor {
             throw new StepExecutionException("[" + account.accountName() + "] " + purpose
                     + "阵容必须在 1.." + MAX_FORMATION_ID + " 之间");
         }
-        Integer originalTeamId = readCurrentTeamId(context, account, timeout);
+        Integer originalTeamId = readCurrentTeamId(context, account, targetTeamId, timeout);
         if (originalTeamId == null) {
             context.log("WARN", "[" + account.accountName() + "] 无法确认当前阵容，跳过" + purpose + "子流程");
+            return;
+        }
+        if (originalTeamId == 0) {
+            // 新手/小号服务端未设置 useTeamId 且仅解锁 1 套预设阵容、目标也为阵容 1 时，不执行 presetteam_saveteam 切换
+            context.log("INFO", "[" + account.accountName() + "] 账号未启用预设切换，" + purpose + "直接使用当前默认阵容");
+            operation.run();
             return;
         }
         if (originalTeamId == targetTeamId) {
@@ -1493,24 +1662,31 @@ public class GameActionExecutor {
 
     private Integer readCurrentTeamId(StepContext context,
                                       GameSessionManager.AccountSession account,
+                                      int targetTeamId,
                                       Duration timeout) {
         CommandOutcome first = sendWithHandling(context, account, "presetteam_getinfo", Map.of(),
                 timeout, Set.of(), false);
-        Integer teamId = PresetTeamInfoNormalizer.findUseTeamId(
-                first.result() == null ? null : first.result().body());
-        if (teamId != null) {
-            return teamId;
+        Object firstBody = first.result() == null ? null : first.result().body();
+        PresetTeamInfoNormalizer.Normalized firstNorm = PresetTeamInfoNormalizer.normalize(firstBody);
+        if (firstNorm.useTeamId() != null) {
+            return firstNorm.useTeamId();
         }
         context.log("WARN", "[" + account.accountName() + "] 阵容响应未给出当前阵容，重试一次 presetteam_getinfo");
         pauseBetweenCommands(context);
         CommandOutcome retry = sendWithHandling(context, account, "presetteam_getinfo", Map.of(),
                 timeout, Set.of(), false);
-        teamId = PresetTeamInfoNormalizer.findUseTeamId(
-                retry.result() == null ? null : retry.result().body());
-        if (teamId == null) {
-            context.log("WARN", "[" + account.accountName() + "] 重试后仍无法确认当前阵容，不使用旧缓存覆盖");
+        Object retryBody = retry.result() == null ? null : retry.result().body();
+        PresetTeamInfoNormalizer.Normalized retryNorm = PresetTeamInfoNormalizer.normalize(retryBody);
+        if (retryNorm.useTeamId() != null) {
+            return retryNorm.useTeamId();
         }
-        return teamId;
+        // 仅当目标就是默认 1 号阵容、且服务端明确只返回 1 套预设阵容（未解锁多套预设的小号）时，返回 0 表示不换阵直接执行；
+        // 若用户要求其他阵容（如 2 号阵），无法确认当前阵容时必须安全跳过。
+        if (targetTeamId == 1 && retryNorm.teams().size() == 1 && retryNorm.teams().containsKey("1")) {
+            return 0;
+        }
+        context.log("WARN", "[" + account.accountName() + "] 重试后仍无法确认当前阵容，不使用旧缓存覆盖");
+        return null;
     }
 
     private boolean runSingleIdempotent(StepContext context,
@@ -1697,7 +1873,7 @@ public class GameActionExecutor {
         return (int) parsed;
     }
 
-    private static int strictIntParam(Map<String, Object> params, String key, int fallback, int min, int max) {
+    static int strictIntParam(Map<String, Object> params, String key, int fallback, int min, int max) {
         Object value = params.get(key);
         if (value == null) {
             return fallback;

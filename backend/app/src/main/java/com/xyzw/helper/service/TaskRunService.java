@@ -7,6 +7,7 @@ import com.xyzw.helper.mapper.ScheduledTaskMapper;
 import com.xyzw.helper.mapper.ScheduledTaskRunMapper;
 import com.xyzw.helper.mapper.TaskLogMapper;
 import com.xyzw.helper.mapper.TaskRunStepMapper;
+import com.xyzw.helper.model.dto.BatchRunRequest;
 import com.xyzw.helper.model.dto.TaskLogView;
 import com.xyzw.helper.model.dto.TaskRunDetailView;
 import com.xyzw.helper.model.dto.TaskRunPage;
@@ -15,6 +16,9 @@ import com.xyzw.helper.model.dto.TaskRunView;
 import com.xyzw.helper.model.entity.ScheduledTaskRunEntity;
 import com.xyzw.helper.model.entity.TaskLogEntity;
 import com.xyzw.helper.model.entity.TaskRunStepEntity;
+import com.xyzw.helper.support.JsonPayloads;
+import com.xyzw.helper.task.StepExecutionException;
+import com.xyzw.helper.task.StepPlanner;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -42,15 +46,17 @@ public class TaskRunService {
     private final TaskRunStepMapper stepMapper;
     private final TaskLogMapper logMapper;
     private final ObjectMapper objectMapper;
+    private final ScheduledTaskService schedules;
 
     public TaskRunService(ScheduledTaskRunMapper runMapper, ScheduledTaskMapper taskMapper,
                           TaskRunStepMapper stepMapper, TaskLogMapper logMapper,
-                          ObjectMapper objectMapper) {
+                          ObjectMapper objectMapper, ScheduledTaskService schedules) {
         this.runMapper = runMapper;
         this.taskMapper = taskMapper;
         this.stepMapper = stepMapper;
         this.logMapper = logMapper;
         this.objectMapper = objectMapper;
+        this.schedules = schedules;
     }
 
     /** 按 (task_id, scheduled_for) 唯一约束幂等生成 PENDING Run；重复生成返回 409 TASK_RUN_DUPLICATE。 */
@@ -68,6 +74,39 @@ public class TaskRunService {
             throw e;
         }
         return toView(runMapper.findOwnedById(runId, userId));
+    }
+
+    @Transactional
+    public TaskRunView createBatch(UUID userId, BatchRunRequest request) {
+        var actions = request.actions().stream().map(BatchRunRequest.Action::action).toList();
+        ThrowUtils.throwIf(!StepPlanner.PRESET_GAME_ACTIONS.containsAll(actions)
+                        || actions.stream().distinct().count() != actions.size(),
+                ErrorCode.VALIDATION_FAILED, "请使用不重复的内置功能");
+        try {
+            request.actions().forEach(item -> StepPlanner.validateAction(item.action(), item.params(), true));
+        } catch (StepExecutionException | IllegalArgumentException e) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, e.getMessage());
+        }
+        var targets = schedules.validateTargets(userId, request.targetTokenIds());
+        String config = objectMapper.writeValueAsString(
+                new BatchRunRequest(request.requestId(), targets, request.actions()));
+        JsonPayloads.requireWithinLimit(config, JsonPayloads.MAX_JSON_BYTES);
+        UUID id = UUID.randomUUID();
+        try {
+            runMapper.insertBatchRun(id, userId, request.requestId(), config);
+        } catch (DataIntegrityViolationException e) {
+            if (isConstraint(e, "uk_batch_request")) {
+                throw new BusinessException(ErrorCode.BATCH_RUN_DUPLICATE);
+            }
+            throw e;
+        }
+        return toView(runMapper.findOwnedById(id, userId));
+    }
+
+    public TaskRunPage listBatches(UUID userId, int page, int size) {
+        var records = runMapper.findBatches(userId, size, (long) (page - 1) * size).stream()
+                .map(TaskRunService::toView).toList();
+        return new TaskRunPage(records, runMapper.countBatches(userId), page, size);
     }
 
     public TaskRunPage listByTask(UUID userId, UUID taskId, int page, int size) {

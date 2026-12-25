@@ -51,6 +51,7 @@ public enum ErrorCode {
     SCHEDULED_TASK_NOT_FOUND(HttpStatusHolder.NOT_FOUND, "计划任务不存在"),
     TASK_STATE_TRANSITION_INVALID(HttpStatusHolder.CONFLICT, "计划任务状态流转不合法"),
     TASK_RUN_NOT_FOUND(HttpStatusHolder.NOT_FOUND, "任务运行不存在"),
+    BATCH_RUN_DUPLICATE(HttpStatusHolder.CONFLICT, "本次批量请求已提交，请查看执行记录"),
     TASK_RUN_DUPLICATE(HttpStatusHolder.CONFLICT, "该计划时间已生成运行记录"),
     RUN_STATE_TRANSITION_INVALID(HttpStatusHolder.CONFLICT, "任务运行状态流转不合法"),
     SSE_NOT_IMPLEMENTED(HttpStatusHolder.NOT_IMPLEMENTED, "实时日志推送尚未实装"),

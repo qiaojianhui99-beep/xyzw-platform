@@ -39,6 +39,12 @@ public class ScheduledTaskController {
         this.taskRunService = taskRunService;
     }
 
+    @GetMapping("/cron-zone")
+    @Operation(summary = "当前服务端计划任务时区")
+    public ApiResponse<String> cronZone(@AuthenticationPrincipal AuthPrincipal principal) {
+        return ApiResponse.ok(scheduledTaskService.cronZone());
+    }
+
     @GetMapping
     @Operation(summary = "计划任务列表（默认隐藏已删除；includeArchived=true 包含历史归档）")
     public ApiResponse<List<ScheduledTaskView>> list(

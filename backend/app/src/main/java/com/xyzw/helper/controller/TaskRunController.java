@@ -3,7 +3,11 @@ package com.xyzw.helper.controller;
 import com.xyzw.helper.common.ApiResponse;
 import com.xyzw.helper.common.ErrorCode;
 import com.xyzw.helper.exception.BusinessException;
+import com.xyzw.helper.model.dto.BatchRunRequest;
+import com.xyzw.helper.model.dto.TaskRunView;
 import com.xyzw.helper.model.dto.TaskLogView;
+import jakarta.validation.Valid;
+import org.springframework.web.bind.annotation.RequestBody;
 import com.xyzw.helper.model.dto.TaskRunDetailView;
 import com.xyzw.helper.model.dto.TaskRunPage;
 import com.xyzw.helper.security.AuthPrincipal;
@@ -43,6 +47,21 @@ public class TaskRunController {
     public TaskRunController(TaskRunService taskRunService, TaskRunEventStreamService eventStreamService) {
         this.taskRunService = taskRunService;
         this.eventStreamService = eventStreamService;
+    }
+
+    @PostMapping("/batch")
+    @Operation(summary = "立即执行一次批量日常")
+    public ApiResponse<TaskRunView> createBatch(@AuthenticationPrincipal AuthPrincipal principal,
+                                                 @Valid @RequestBody BatchRunRequest request) {
+        return ApiResponse.ok(taskRunService.createBatch(principal.userId(), request));
+    }
+
+    @GetMapping("/batch")
+    @Operation(summary = "分页查询当前用户的批量日常记录")
+    public ApiResponse<TaskRunPage> batches(@AuthenticationPrincipal AuthPrincipal principal,
+                                            @RequestParam(defaultValue = "1") @Min(1) int page,
+                                            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
+        return ApiResponse.ok(taskRunService.listBatches(principal.userId(), page, size));
     }
 
     @GetMapping
