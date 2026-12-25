@@ -45,6 +45,7 @@ public final class GameErrorCodes {
             Map.entry(1500010, "已经全部通关"),
             Map.entry(4800080, "不在规定时间内或未到报名阶段"),
             Map.entry(4800040, "俱乐部没有报名"),
+            Map.entry(600020, "不满足图鉴领取条件"),
             Map.entry(2100010, "活动未开放")
     );
 

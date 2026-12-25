@@ -15,6 +15,7 @@ import {
   Card,
   Empty,
   Form,
+  Grid,
   Input,
   Modal,
   Popconfirm,
@@ -71,6 +72,7 @@ interface ScheduleFormValues {
 }
 
 export function SchedulesPage() {
+  const narrow = Grid.useBreakpoint().md === false
   const { message } = App.useApp()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -241,7 +243,7 @@ export function SchedulesPage() {
           )
         }
         return (
-          <Space direction="vertical" size={2}>
+          <Space orientation="vertical" size={2}>
             <Text strong>{template.name}</Text>
             <Tag color="blue" style={{ marginInlineEnd: 0 }}>
               {template.kind}
@@ -256,7 +258,7 @@ export function SchedulesPage() {
       key: 'cron',
       width: 250,
       render: (cron: string | undefined, record) => (
-        <Space direction="vertical" size={2}>
+        <Space orientation="vertical" size={2}>
           <Text code className="mono-num">
             {cron || '—'}
           </Text>
@@ -275,7 +277,7 @@ export function SchedulesPage() {
         const times = nextRunTimes ?? []
         if (times.length === 0) return <Text type="secondary">—</Text>
         const preview = (
-          <Space direction="vertical" size={2}>
+          <Space orientation="vertical" size={2}>
             {times.map((time) => (
               <Text key={time} className="mono-num" style={{ fontSize: 12 }}>
                 {formatScheduledTime(time, record.cronZone)}
@@ -285,7 +287,7 @@ export function SchedulesPage() {
         )
         if (record.status === 'PAUSED') {
           return (
-            <Space direction="vertical" size={4}>
+            <Space orientation="vertical" size={4}>
               <Tag color="default" style={{ marginInlineEnd: 0 }}>
                 配置预览
               </Tag>
@@ -340,7 +342,7 @@ export function SchedulesPage() {
       title: '操作',
       key: 'actions',
       width: 300,
-      fixed: 'right',
+      fixed: narrow ? undefined : 'right',
       render: (_, record) => {
         const id = record.id ?? ''
         const isEnabled = record.status === 'ENABLED'
@@ -424,7 +426,7 @@ export function SchedulesPage() {
   const queryError = schedulesQuery.error ?? templatesQuery.error ?? tokensQuery.error
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
+    <Space orientation="vertical" size={16} style={{ width: '100%' }}>
       <Card className="console-card" styles={{ body: { padding: '16px 20px' } }}>
         <div
           style={{

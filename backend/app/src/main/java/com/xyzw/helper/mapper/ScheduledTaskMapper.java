@@ -33,10 +33,11 @@ public interface ScheduledTaskMapper extends BaseMapper<ScheduledTaskEntity> {
 
     @Insert("""
             INSERT INTO scheduled_tasks (id, user_id, template_id, cron, status, created_at, updated_at)
-            VALUES (#{id}, #{userId}, #{templateId}, #{cron}, 'ENABLED', now(), now())
+            VALUES (#{id}, #{userId}, #{templateId}, #{cron},
+                    CASE WHEN #{paused} THEN 'PAUSED' ELSE 'ENABLED' END, now(), now())
             """)
     int insertTask(@Param("id") UUID id, @Param("userId") UUID userId,
-                   @Param("templateId") UUID templateId, @Param("cron") String cron);
+                   @Param("templateId") UUID templateId, @Param("cron") String cron, @Param("paused") boolean paused);
 
     @Update("""
             UPDATE scheduled_tasks SET template_id = #{templateId}, cron = #{cron}, updated_at = now()

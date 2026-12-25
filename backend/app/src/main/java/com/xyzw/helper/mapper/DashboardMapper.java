@@ -32,8 +32,8 @@ public interface DashboardMapper {
     @Select("""
             SELECT r.status AS bucket, count(*) AS total
             FROM scheduled_task_runs r
-            JOIN scheduled_tasks t ON t.id = r.task_id
-            WHERE t.user_id = #{userId} AND r.scheduled_for >= #{since}
+            LEFT JOIN scheduled_tasks t ON t.id = r.task_id
+            WHERE COALESCE(t.user_id, r.batch_user_id) = #{userId} AND r.scheduled_for >= #{since}
             GROUP BY r.status
             """)
     List<DashboardCountRow> countRunsByStatusSince(@Param("userId") UUID userId,
@@ -45,8 +45,8 @@ public interface DashboardMapper {
                    count(*) FILTER (WHERE r.status = 'SUCCEEDED') AS succeeded,
                    count(*) FILTER (WHERE r.status = 'FAILED') AS failed
             FROM scheduled_task_runs r
-            JOIN scheduled_tasks t ON t.id = r.task_id
-            WHERE t.user_id = #{userId} AND r.scheduled_for >= #{since}
+            LEFT JOIN scheduled_tasks t ON t.id = r.task_id
+            WHERE COALESCE(t.user_id, r.batch_user_id) = #{userId} AND r.scheduled_for >= #{since}
             GROUP BY 1
             ORDER BY 1
             """)
@@ -55,14 +55,34 @@ public interface DashboardMapper {
                                                     @Param("zone") String zone);
 
     @Select("""
-            SELECT r.id AS run_id, r.task_id, tp.name AS template_name, tp.kind AS template_kind,
+            SELECT r.id AS run_id,
+                   r.task_id,
+                   COALESCE(
+                       tp.name,
+                       CASE
+                           WHEN jsonb_typeof(r.batch_config->'actions') = 'array'
+                                AND jsonb_array_length(r.batch_config->'actions') > 0
+                           THEN '批量日常（' || jsonb_array_length(r.batch_config->'actions') || '项）'
+                           ELSE '批量日常 · 单次执行'
+                       END
+                   ) AS template_name,
+                   COALESCE(
+                       tp.kind,
+                       CASE
+                           WHEN jsonb_typeof(r.batch_config->'actions') = 'array'
+                                AND jsonb_array_length(r.batch_config->'actions') = 1
+                                AND NULLIF(r.batch_config->'actions'->0->>'action', '') IS NOT NULL
+                           THEN r.batch_config->'actions'->0->>'action'
+                           ELSE 'batch_daily'
+                       END
+                   ) AS template_kind,
                    r.status, r.scheduled_for, r.started_at, r.finished_at,
                    (SELECT count(*) FROM task_run_steps s
                     WHERE s.run_id = r.id AND s.status = 'UNKNOWN') AS unknown_step_count
             FROM scheduled_task_runs r
-            JOIN scheduled_tasks t ON t.id = r.task_id
-            JOIN task_templates tp ON tp.id = t.template_id
-            WHERE t.user_id = #{userId}
+            LEFT JOIN scheduled_tasks t ON t.id = r.task_id
+            LEFT JOIN task_templates tp ON tp.id = t.template_id
+            WHERE COALESCE(t.user_id, r.batch_user_id) = #{userId}
             ORDER BY r.scheduled_for DESC, r.id
             LIMIT #{limit}
             """)
@@ -72,8 +92,8 @@ public interface DashboardMapper {
             SELECT count(*)
             FROM task_run_steps s
             JOIN scheduled_task_runs r ON r.id = s.run_id
-            JOIN scheduled_tasks t ON t.id = r.task_id
-            WHERE t.user_id = #{userId} AND s.status = 'UNKNOWN'
+            LEFT JOIN scheduled_tasks t ON t.id = r.task_id
+            WHERE COALESCE(t.user_id, r.batch_user_id) = #{userId} AND s.status = 'UNKNOWN'
             """)
     long countUnknownSteps(@Param("userId") UUID userId);
 
@@ -81,8 +101,8 @@ public interface DashboardMapper {
             SELECT count(DISTINCT r.id)
             FROM task_run_steps s
             JOIN scheduled_task_runs r ON r.id = s.run_id
-            JOIN scheduled_tasks t ON t.id = r.task_id
-            WHERE t.user_id = #{userId} AND s.status = 'UNKNOWN'
+            LEFT JOIN scheduled_tasks t ON t.id = r.task_id
+            WHERE COALESCE(t.user_id, r.batch_user_id) = #{userId} AND s.status = 'UNKNOWN'
             """)
     long countUnknownRuns(@Param("userId") UUID userId);
 }

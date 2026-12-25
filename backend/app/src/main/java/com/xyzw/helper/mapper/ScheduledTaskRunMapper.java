@@ -22,11 +22,27 @@ public interface ScheduledTaskRunMapper extends BaseMapper<ScheduledTaskRunEntit
     int insertRun(@Param("id") UUID id, @Param("taskId") UUID taskId,
                   @Param("scheduledFor") OffsetDateTime scheduledFor);
 
-    /** 归属过滤（run → task → user）的详情查询。 */
+    @Insert("""
+            INSERT INTO scheduled_task_runs (id, batch_user_id, batch_request_id, batch_config, scheduled_for, status)
+            VALUES (#{id}, #{userId}, #{requestId}, CAST(#{config} AS jsonb), now(), 'PENDING')
+            """)
+    int insertBatchRun(@Param("id") UUID id, @Param("userId") UUID userId,
+                       @Param("requestId") UUID requestId, @Param("config") String config);
+
+    @Select("SELECT id, scheduled_for, status, worker_id, lease_owner, lease_until, started_at, finished_at "
+            + "FROM scheduled_task_runs WHERE batch_user_id = #{userId} "
+            + "ORDER BY scheduled_for DESC, id LIMIT #{size} OFFSET #{offset}")
+    List<ScheduledTaskRunEntity> findBatches(@Param("userId") UUID userId,
+                                             @Param("size") int size, @Param("offset") long offset);
+
+    @Select("SELECT count(*) FROM scheduled_task_runs WHERE batch_user_id = #{userId}")
+    long countBatches(@Param("userId") UUID userId);
+
+    /** 两种来源的详情、日志、订阅共用归属校验。 */
     @Select("""
             SELECT r.* FROM scheduled_task_runs r
-            JOIN scheduled_tasks t ON t.id = r.task_id
-            WHERE r.id = #{id} AND t.user_id = #{userId}
+            LEFT JOIN scheduled_tasks t ON t.id = r.task_id
+            WHERE r.id = #{id} AND (t.user_id = #{userId} OR r.batch_user_id = #{userId})
             """)
     ScheduledTaskRunEntity findOwnedById(@Param("id") UUID id, @Param("userId") UUID userId);
 
@@ -42,8 +58,8 @@ public interface ScheduledTaskRunMapper extends BaseMapper<ScheduledTaskRunEntit
     @Update("""
             UPDATE scheduled_task_runs SET status = 'CANCELED', finished_at = now()
             WHERE id = #{id} AND status IN ('PENDING', 'RUNNING')
-              AND EXISTS (SELECT 1 FROM scheduled_tasks t WHERE t.id = scheduled_task_runs.task_id
-                          AND t.user_id = #{userId})
+              AND (batch_user_id = #{userId} OR EXISTS (SELECT 1 FROM scheduled_tasks t WHERE t.id = scheduled_task_runs.task_id
+                          AND t.user_id = #{userId}))
             """)
     int cancelOwned(@Param("id") UUID id, @Param("userId") UUID userId);
 
@@ -85,11 +101,12 @@ public interface ScheduledTaskRunMapper extends BaseMapper<ScheduledTaskRunEntit
     @Select("""
             SELECT * FROM scheduled_task_runs
             WHERE status = 'PENDING' AND scheduled_for <= #{now}
+              AND (NOT #{batchOnly} OR batch_user_id IS NOT NULL)
             ORDER BY scheduled_for, id
             FOR UPDATE SKIP LOCKED
             LIMIT 1
             """)
-    ScheduledTaskRunEntity lockNextClaimable(@Param("now") OffsetDateTime now);
+    ScheduledTaskRunEntity lockNextClaimable(@Param("now") OffsetDateTime now, @Param("batchOnly") boolean batchOnly);
 
     @Select("SELECT * FROM scheduled_task_runs WHERE id = #{id}")
     ScheduledTaskRunEntity findById(@Param("id") UUID id);
@@ -150,8 +167,9 @@ public interface ScheduledTaskRunMapper extends BaseMapper<ScheduledTaskRunEntit
     @Select("""
             SELECT * FROM scheduled_task_runs
             WHERE status = 'RUNNING' AND lease_until < #{now}
+              AND (NOT #{batchOnly} OR batch_user_id IS NOT NULL)
             ORDER BY lease_until, id
             FOR UPDATE SKIP LOCKED
             """)
-    List<ScheduledTaskRunEntity> lockExpiredRunning(@Param("now") OffsetDateTime now);
+    List<ScheduledTaskRunEntity> lockExpiredRunning(@Param("now") OffsetDateTime now, @Param("batchOnly") boolean batchOnly);
 }

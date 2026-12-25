@@ -1,3 +1,4 @@
+import { previewSchedules, importSchedules, mapStandaloneTemplate } from './schedules.mjs';
 import fs from 'node:fs/promises';
 import { normalizeSnapshot } from './normalize.mjs';
 
@@ -171,7 +172,12 @@ export async function runMigration(options) {
     });
   }
 
+  const zoneRes = normalized.scheduledTasks.length
+    ? await api('GET', '/api/v1/scheduled-tasks/cron-zone') : null;
+  const zone = zoneRes?.status === 200 && typeof zoneRes.json?.data === 'string' ? zoneRes.json.data : null;
+  const schedulePlans = previewSchedules(normalized, zone);
   const previewSummary = {
+    schedules: schedulePlans.map(({ prefix, ...preview }) => preview),
     total: normalized.tokens.length,
     ready: confirmCandidates.length,
     duplicate: countOutcome(tokenEntries, 'duplicate'),
@@ -299,20 +305,18 @@ export async function runMigration(options) {
   // ---------- templates ----------
   const templateEntries = [];
   const templateByKey = new Map();
-  const templateIdByKind = new Map();
+  let existingTemplates = null;
   const templateKey = (name, kind) => `${name}\u0000${kind}`;
-  let autoCreatedTemplates = 0;
+
 
   if (!cancelled) {
     const listRes = await api('GET', '/api/v1/task-templates');
     if (listRes.status === 200 && Array.isArray(listRes.json?.data)) {
+      existingTemplates = listRes.json.data;
       for (const tpl of listRes.json.data) {
         if (tpl && typeof tpl.id === 'string' && typeof tpl.name === 'string'
           && typeof tpl.kind === 'string') {
           templateByKey.set(templateKey(tpl.name, tpl.kind), tpl.id);
-          if (!templateIdByKind.has(tpl.kind)) {
-            templateIdByKind.set(tpl.kind, tpl.id);
-          }
         }
       }
     }
@@ -320,12 +324,17 @@ export async function runMigration(options) {
       const tpl = raw && typeof raw === 'object' ? raw : {};
       const oldId = typeof tpl.id === 'string' && tpl.id ? tpl.id : `legacy-template-${index}`;
       const name = typeof tpl.name === 'string' ? tpl.name.trim() : '';
-      const kind = typeof tpl.kind === 'string' ? tpl.kind.trim() : '';
-      const config = tpl.config && typeof tpl.config === 'object' ? tpl.config : {};
-      if (!name || !kind) {
+      const sourceKind = typeof tpl.kind === 'string' ? tpl.kind.trim() : '';
+      const mapped = mapStandaloneTemplate(sourceKind, tpl.config);
+      if (!name || !sourceKind) {
         templateEntries.push({ oldId, outcome: 'skipped', reason: 'missing_name_or_kind' });
         continue;
       }
+      if (mapped.reason || name.startsWith('legacy-plan:')) {
+        templateEntries.push({ oldId, outcome: 'skipped', reason: mapped.reason ?? 'reserved_name' });
+        continue;
+      }
+      const { kind, config } = mapped;
       if (name.length > 128 || kind.length > 32) {
         templateEntries.push({ oldId, outcome: 'skipped', reason: 'field_too_long' });
         continue;
@@ -334,14 +343,12 @@ export async function runMigration(options) {
       if (templateByKey.has(key)) {
         const existingId = templateByKey.get(key);
         templateEntries.push({ oldId, newId: existingId, outcome: 'skipped', reason: 'already_exists' });
-        templateIdByKind.set(kind, existingId);
         continue;
       }
       const res = await api('POST', '/api/v1/task-templates', { body: { name, kind, config } });
       if (res.status === 200 && typeof res.json?.data?.id === 'string') {
         const id = res.json.data.id;
         templateByKey.set(key, id);
-        templateIdByKind.set(kind, id);
         templateEntries.push({ oldId, newId: id, outcome: 'created' });
       } else {
         templateEntries.push({ oldId, outcome: 'failed', reason: apiErrorCode(res) });
@@ -354,105 +361,10 @@ export async function runMigration(options) {
     });
   }
 
-  async function ensureLegacyTemplate(kind) {
-    if (templateIdByKind.has(kind)) {
-      return templateIdByKind.get(kind);
-    }
-    const name = `legacy:${kind}`;
-    const key = templateKey(name, kind);
-    if (templateByKey.has(key)) {
-      templateIdByKind.set(kind, templateByKey.get(key));
-      return templateByKey.get(key);
-    }
-    const res = await api('POST', '/api/v1/task-templates', { body: { name, kind, config: {} } });
-    if (res.status === 200 && typeof res.json?.data?.id === 'string') {
-      const id = res.json.data.id;
-      autoCreatedTemplates += 1;
-      templateByKey.set(key, id);
-      templateIdByKind.set(kind, id);
-      return id;
-    }
-    return null;
-  }
-
-  // ---------- scheduled tasks ----------
-  const scheduledEntries = [];
-  let newTasksCreated = 0;
-  if (cancelled) {
-    normalized.scheduledTasks.forEach((raw, index) => {
-      const oldId = typeof raw?.id === 'string' && raw.id ? raw.id : `legacy-task-${index}`;
-      scheduledEntries.push({ oldId, outcome: 'skipped', reason: 'not_confirmed' });
+  const { entries: scheduledEntries, created: newTasksCreated, autoCreated: autoCreatedTemplates } =
+    await importSchedules({
+      api, plans: schedulePlans, templates: existingTemplates, targets: tokenIdByOldId, cancelled,
     });
-  } else {
-    for (const [index, raw] of normalized.scheduledTasks.entries()) {
-      const task = raw && typeof raw === 'object' ? raw : {};
-      const oldId = typeof task.id === 'string' && task.id ? task.id : `legacy-task-${index}`;
-      const rawCron = task.cronExpr ?? task.cron_expression;
-      const cron = typeof rawCron === 'string' ? rawCron.trim() : '';
-      const selectedTokens = Array.isArray(task.selectedTokens) ? task.selectedTokens : [];
-      const kinds = [...new Set((Array.isArray(task.selectedTasks) ? task.selectedTasks : [])
-        .filter((kind) => typeof kind === 'string' && kind.trim())
-        .map((kind) => kind.trim()))];
-      if (!cron) {
-        scheduledEntries.push({ oldId, outcome: 'skipped', reason: 'missing_cron' });
-        continue;
-      }
-      if (selectedTokens.length === 0) {
-        scheduledEntries.push({ oldId, outcome: 'skipped', reason: 'missing_targets' });
-        continue;
-      }
-      if (kinds.length === 0) {
-        scheduledEntries.push({ oldId, outcome: 'skipped', reason: 'missing_task_type' });
-        continue;
-      }
-      const targetTokenIds = [];
-      let unmapped = false;
-      for (const tokenOldId of selectedTokens) {
-        const mapped = tokenIdByOldId.get(String(tokenOldId));
-        if (!mapped) {
-          unmapped = true;
-          break;
-        }
-        targetTokenIds.push(mapped);
-      }
-      if (unmapped) {
-        scheduledEntries.push({ oldId, outcome: 'skipped', reason: 'unmapped_target' });
-        continue;
-      }
-      const uniqueTargets = [...new Set(targetTokenIds)];
-      const newIds = [];
-      let failure = null;
-      for (const kind of kinds) {
-        const templateId = await ensureLegacyTemplate(kind);
-        if (!templateId) {
-          failure = 'template_unavailable';
-          break;
-        }
-        const res = await api('POST', '/api/v1/scheduled-tasks', {
-          body: { templateId, cron, targetTokenIds: uniqueTargets },
-        });
-        if (res.status !== 200 || typeof res.json?.data?.id !== 'string') {
-          failure = apiErrorCode(res);
-          break;
-        }
-        const newId = res.json.data.id;
-        newIds.push(newId);
-        newTasksCreated += 1;
-        if (task.enabled === false) {
-          const pauseRes = await api('POST', `/api/v1/scheduled-tasks/${encodeURIComponent(newId)}/pause`);
-          if (pauseRes.status !== 200) {
-            failure = `pause_${apiErrorCode(pauseRes)}`;
-            break;
-          }
-        }
-      }
-      if (failure) {
-        scheduledEntries.push({ oldId, outcome: 'failed', reason: failure, newIds });
-      } else {
-        scheduledEntries.push({ oldId, outcome: 'migrated', newIds });
-      }
-    }
-  }
 
   // ---------- user_storage ----------
   const storageEntries = [];

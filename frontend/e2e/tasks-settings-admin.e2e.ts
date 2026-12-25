@@ -399,6 +399,10 @@ test('个人设置：改密保持会话、云同步 409 冲突处理与重置、
   let prefs = { themeMode: 'dark', sidebarCollapsed: false }
   let prefsVersion = 2
 
+  await context.route('**/api/v1/notification-endpoints', (route) =>
+    route.fulfill({ json: ok([]) }),
+  )
+
   await context.route('**/api/v1/user-storage', (route) =>
     route.fulfill({
       json: ok([
@@ -544,3 +548,136 @@ test('个人设置：改密保持会话、云同步 409 冲突处理与重置、
   expect(persisted).not.toContain('e2e-access-token')
   expect(persisted).not.toContain('rotated-access-token')
 })
+
+test('个人设置：Webhook 通知端点新增、脱敏展示（不回显明文 URL）、启停、编辑与删除', async ({
+  context,
+}) => {
+  await installCommonAuthMock(context)
+
+  const secretUrl = 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=SECRET-HOOK-9F2A'
+  let endpoints: Array<{
+    id: string
+    name: string
+    kind: string
+    enabled: boolean
+    targetHost: string
+    targetHint: string
+    createdAt: string
+    updatedAt: string
+  }> = []
+  const createdPayloads: Array<{ name: string; kind: string; url: string; enabled?: boolean }> = []
+  const updatedPayloads: Array<{ id: string; name?: string; url?: string; enabled?: boolean }> = []
+
+  await context.route('**/api/v1/user-storage', (route) => route.fulfill({ json: ok([]) }))
+  await context.route('**/api/v1/user-storage/userPreferences', (route) =>
+    route.fulfill({ status: 404, json: fail('STORAGE_NOT_FOUND', '存储键不存在') }),
+  )
+
+  await context.route(/\/api\/v1\/notification-endpoints(\/[^/?]+)?$/, async (route) => {
+    const req = route.request()
+    const method = req.method()
+    const pathname = new URL(req.url()).pathname
+
+    if (pathname === '/api/v1/notification-endpoints' && method === 'GET') {
+      await route.fulfill({ json: ok(endpoints) })
+      return
+    }
+    if (pathname === '/api/v1/notification-endpoints' && method === 'POST') {
+      const body = req.postDataJSON() as { name: string; kind: string; url: string; enabled?: boolean }
+      createdPayloads.push(body)
+      const created = {
+        id: '99999999-9999-9999-9999-999999999999',
+        name: body.name,
+        kind: body.kind,
+        enabled: body.enabled ?? true,
+        targetHost: 'qyapi.weixin.qq.com',
+        targetHint: '****9F2A',
+        createdAt: NOW,
+        updatedAt: NOW,
+      }
+      endpoints = [created, ...endpoints]
+      await route.fulfill({ json: ok(created) })
+      return
+    }
+    const idMatch = pathname.match(/^\/api\/v1\/notification-endpoints\/([^/]+)$/)
+    if (idMatch && method === 'PUT') {
+      const id = idMatch[1]
+      const body = req.postDataJSON() as { name?: string; url?: string; enabled?: boolean }
+      updatedPayloads.push({ id, ...body })
+      endpoints = endpoints.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              name: body.name ?? item.name,
+              enabled: body.enabled ?? item.enabled,
+              updatedAt: NOW,
+            }
+          : item,
+      )
+      await route.fulfill({ json: ok(endpoints.find((item) => item.id === id)) })
+      return
+    }
+    if (idMatch && method === 'DELETE') {
+      const id = idMatch[1]
+      endpoints = endpoints.filter((item) => item.id !== id)
+      await route.fulfill({ json: ok(null) })
+      return
+    }
+    await route.continue()
+  })
+
+  const page = await context.newPage()
+  await page.goto('/settings')
+
+  await expect(page.getByText('异常告警通知（Webhook）')).toBeVisible()
+  await expect(page.getByText('尚未配置告警 Webhook')).toBeVisible()
+
+  // 1) 新增端点
+  await page.getByRole('button', { name: /新增通知端点/ }).click()
+  const dialog = page.getByRole('dialog', { name: '新增通知端点' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByLabel('端点名称').fill('运维企微群')
+  await dialog.getByLabel(/Webhook 地址/).fill(secretUrl)
+  await dialog.getByRole('button', { name: /保\s*存/ }).click()
+
+  await expect(page.getByText('通知端点已加密保存')).toBeVisible()
+  expect(createdPayloads).toHaveLength(1)
+  expect(createdPayloads[0]).toMatchObject({
+    name: '运维企微群',
+    kind: 'WECOM',
+    url: secretUrl,
+    enabled: true,
+  })
+
+  // 2) 列表仅展示脱敏目标，DOM 与浏览器存储绝不含完整明文 URL
+  const endpointRow = page.getByRole('row', { name: /运维企微群/ })
+  await expect(endpointRow).toBeVisible()
+  await expect(endpointRow.getByText('企业微信')).toBeVisible()
+  await expect(endpointRow.getByText('qyapi.weixin.qq.com (****9F2A)')).toBeVisible()
+  const bodyText = await page.locator('body').innerText()
+  expect(bodyText).not.toContain('SECRET-HOOK-9F2A')
+
+  // 3) 行内切换停用
+  const toggle = page.getByRole('switch', { name: '启停通知端点 运维企微群' })
+  await expect(toggle).toBeChecked()
+  await toggle.click()
+  await expect(toggle).not.toBeChecked()
+  expect(updatedPayloads[0]).toMatchObject({ enabled: false })
+
+  // 4) 编辑改名（留空 URL 不覆盖）
+  await page.getByRole('button', { name: '编辑通知端点 运维企微群' }).click()
+  const editDialog = page.getByRole('dialog', { name: '编辑通知端点' })
+  await expect(editDialog).toBeVisible()
+  await editDialog.getByLabel('端点名称').fill('值班告警群')
+  await editDialog.getByRole('button', { name: /保\s*存/ }).click()
+  await expect(page.getByText('值班告警群')).toBeVisible()
+  expect(updatedPayloads[1]).toMatchObject({ name: '值班告警群' })
+  expect(updatedPayloads[1].url).toBeUndefined()
+
+  // 5) 删除端点
+  await page.getByRole('button', { name: '删除通知端点 值班告警群' }).click()
+  await page.getByRole('button', { name: '确认删除' }).click()
+  await expect(page.getByText('通知端点已删除')).toBeVisible()
+  await expect(page.getByText('尚未配置告警 Webhook')).toBeVisible()
+})
+

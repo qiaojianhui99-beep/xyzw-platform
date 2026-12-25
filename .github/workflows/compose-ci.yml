@@ -1,0 +1,53 @@
+name: Compose Config CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'compose.yaml'
+      - 'compose.dev.yaml'
+      - '.env.example'
+      - 'docker/**'
+      - '.github/workflows/compose-ci.yml'
+  pull_request:
+    paths:
+      - 'compose.yaml'
+      - 'compose.dev.yaml'
+      - '.env.example'
+      - 'docker/**'
+      - '.github/workflows/compose-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compose-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate compose.dev.yaml
+        run: docker compose -f compose.dev.yaml config --quiet
+      - name: Validate compose.yaml with placeholder environment
+        run: |
+          TMP_ENV=$(mktemp)
+          trap 'rm -f "$TMP_ENV"' EXIT
+          cat > "$TMP_ENV" <<'EOF'
+          XYZW_PG_PASS=ci-placeholder-pg-pass
+          XYZW_REDIS_PASSWORD=ci-placeholder-redis-pass
+          XYZW_JWT_SECRET=ci-placeholder-jwt-secret-min-32-chars
+          XYZW_TOKEN_MASTER_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+          XYZW_WORKER_CRON_ZONE=Asia/Shanghai
+          EOF
+          docker compose -f compose.yaml --env-file "$TMP_ENV" config --quiet
+          RENDERED=$(docker compose -f compose.yaml --env-file "$TMP_ENV" config)
+          COUNT=$(printf '%s\n' "$RENDERED" | grep -c 'XYZW_WORKER_CRON_ZONE: Asia/Shanghai' || true)
+          if [ "$COUNT" -lt 2 ]; then
+            echo "Expected XYZW_WORKER_CRON_ZONE in both api and worker services, found $COUNT" >&2
+            exit 1
+          fi

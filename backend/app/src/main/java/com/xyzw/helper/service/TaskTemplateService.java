@@ -1,6 +1,7 @@
 package com.xyzw.helper.service;
 
 import com.xyzw.helper.common.ErrorCode;
+import com.xyzw.helper.exception.BusinessException;
 import com.xyzw.helper.exception.ThrowUtils;
 import com.xyzw.helper.mapper.ScheduledTaskMapper;
 import com.xyzw.helper.mapper.TaskTemplateMapper;
@@ -8,6 +9,8 @@ import com.xyzw.helper.model.dto.TaskTemplateRequest;
 import com.xyzw.helper.model.dto.TaskTemplateView;
 import com.xyzw.helper.model.entity.TaskTemplateEntity;
 import com.xyzw.helper.support.JsonPayloads;
+import com.xyzw.helper.task.StepExecutionException;
+import com.xyzw.helper.task.StepPlanner;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
@@ -46,7 +49,7 @@ public class TaskTemplateService {
     @Transactional
     public TaskTemplateView create(UUID userId, TaskTemplateRequest request) {
         UUID id = UUID.randomUUID();
-        String config = serializeConfig(request.config());
+        String config = serializeConfig(request.kind(), request.config());
         templateMapper.insertTemplate(id, userId, request.name(), request.kind(), config);
         TaskTemplateEntity created = templateMapper.findOwnedById(id, userId);
         ThrowUtils.throwIf(created == null, ErrorCode.TASK_TEMPLATE_NOT_FOUND);
@@ -57,7 +60,7 @@ public class TaskTemplateService {
     public TaskTemplateView update(UUID userId, UUID templateId, TaskTemplateRequest request) {
         TaskTemplateEntity existing = templateMapper.findOwnedById(templateId, userId);
         ThrowUtils.throwIf(existing == null, ErrorCode.TASK_TEMPLATE_NOT_FOUND);
-        String config = serializeConfig(request.config());
+        String config = serializeConfig(request.kind(), request.config());
         ThrowUtils.throwIf(templateMapper.updateTemplate(templateId, userId,
                 request.name(), request.kind(), config) == 0, ErrorCode.TASK_TEMPLATE_NOT_FOUND);
         TaskTemplateEntity updated = templateMapper.findOwnedById(templateId, userId);
@@ -76,7 +79,7 @@ public class TaskTemplateService {
                 ErrorCode.TASK_TEMPLATE_NOT_FOUND);
     }
 
-    private String serializeConfig(JsonNode config) {
+    private String serializeConfig(String kind, JsonNode config) {
         JsonNode actual = config == null || config.isNull() ? objectMapper.createObjectNode() : config;
         String json;
         try {
@@ -85,6 +88,28 @@ public class TaskTemplateService {
             throw new IllegalStateException("任务配置序列化失败", e);
         }
         JsonPayloads.requireWithinLimit(json, JsonPayloads.MAX_JSON_BYTES);
+        String normalized = kind.trim().toLowerCase(java.util.Locale.ROOT);
+        ThrowUtils.throwIf(StepPlanner.retiredAction(normalized), ErrorCode.VALIDATION_FAILED, "任务功能已下线");
+        ThrowUtils.throwIf(StepPlanner.manualOnly(normalized), ErrorCode.VALIDATION_FAILED, "此功能仅支持手动执行");
+        if (actual.path("steps").isArray()) {
+            for (var item : actual.path("steps")) {
+                String action = item.path("action").asString(item.path("name").asString(""));
+                ThrowUtils.throwIf(StepPlanner.retiredAction(action), ErrorCode.VALIDATION_FAILED, "步骤包含已下线功能");
+                ThrowUtils.throwIf(StepPlanner.manualOnly(action.trim().toLowerCase(java.util.Locale.ROOT)),
+                        ErrorCode.VALIDATION_FAILED, "请移除仅支持手动执行的功能");
+            }
+        }
+        if ("batch_daily".equals(normalized)) {
+            try {
+                for (var step : StepPlanner.plan(kind, json, objectMapper)) {
+                    ThrowUtils.throwIf(!"game_action".equals(step.type()) || step.action() == null,
+                            ErrorCode.VALIDATION_FAILED, "批量模板仅支持已注册的功能");
+                    StepPlanner.validateAction(step.action(), step.params(), false);
+                }
+            } catch (StepExecutionException | IllegalArgumentException e) {
+                throw new BusinessException(ErrorCode.VALIDATION_FAILED, e.getMessage());
+            }
+        }
         return json;
     }
 

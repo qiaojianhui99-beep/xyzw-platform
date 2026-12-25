@@ -118,9 +118,15 @@ async function startFakeBackend() {
       state.templates.push(template);
       return send(res, 200, ok(template));
     }
+    if (req.method === 'GET' && url.pathname === '/api/v1/scheduled-tasks/cron-zone') {
+      return send(res, 200, ok('Asia/Shanghai'));
+    }
+    if (req.method === 'GET' && url.pathname === '/api/v1/scheduled-tasks') {
+      return send(res, 200, ok([...state.tasks.values()]));
+    }
     if (req.method === 'POST' && url.pathname === '/api/v1/scheduled-tasks') {
       const id = randomUUID();
-      state.tasks.set(id, { id, ...body, status: 'ENABLED' });
+      state.tasks.set(id, { id, ...body, status: body.startPaused ? 'PAUSED' : 'ENABLED' });
       return send(res, 200, ok(state.tasks.get(id)));
     }
     match = url.pathname.match(/^\/api\/v1\/scheduled-tasks\/([^/]+)\/pause$/);

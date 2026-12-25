@@ -127,6 +127,55 @@ class NotificationEventServiceTest {
     }
 
     @Test
+    void batchRunWithNullTaskIdResolvesBatchUserTemplateAndHashedAccountRef() {
+        UUID batchRunId = UUID.randomUUID();
+        UUID batchUserId = UUID.randomUUID();
+        UUID firstToken = UUID.randomUUID();
+        UUID failedToken = UUID.randomUUID();
+
+        ScheduledTaskRunEntity batchRun = new ScheduledTaskRunEntity();
+        batchRun.setId(batchRunId);
+        batchRun.setTaskId(null);
+        batchRun.setBatchUserId(batchUserId);
+        batchRun.setStatus("FAILED");
+        batchRun.setBatchConfig("""
+                {"requestId":"%s","targetTokenIds":["%s","%s"],"actions":[{"action":"study_quiz","params":{}}]}
+                """.formatted(UUID.randomUUID(), firstToken, failedToken));
+
+        TaskRunStepEntity step = new TaskRunStepEntity();
+        step.setStepNo(1);
+        step.setName("study_quiz");
+        step.setStatus("UNKNOWN");
+        step.setCheckpoint("""
+                {"action":"study_quiz","accounts":[
+                  {"tokenId":"%s","status":"SUCCEEDED","metrics":{}},
+                  {"tokenId":"%s","status":"UNKNOWN","metrics":{}}
+                ]}
+                """.formatted(firstToken, failedToken));
+
+        when(runMapper.findById(batchRunId)).thenReturn(batchRun);
+        when(stepMapper.findByRunId(batchRunId)).thenReturn(List.of(step));
+
+        service.enqueueStepUnknown(batchRunId, 1, "study_quiz");
+        service.enqueueRunFailed(batchRunId);
+
+        ArgumentCaptor<String> unknownPayload = ArgumentCaptor.forClass(String.class);
+        verify(deliveryMapper).enqueueForUser(eq(batchUserId), eq("run:" + batchRunId + ":step:1:unknown"),
+                eq("STEP_UNKNOWN"), unknownPayload.capture());
+        assertTrue(unknownPayload.getValue().contains("\"templateKind\":\"study_quiz\""));
+        assertTrue(unknownPayload.getValue().contains("\"accountRef\":\"acct_"));
+        assertFalse(unknownPayload.getValue().contains(firstToken.toString()));
+        assertFalse(unknownPayload.getValue().contains(failedToken.toString()));
+
+        ArgumentCaptor<String> failedPayload = ArgumentCaptor.forClass(String.class);
+        verify(deliveryMapper).enqueueForUser(eq(batchUserId), eq("run:" + batchRunId + ":failed"),
+                eq("TASK_RUN_FAILED"), failedPayload.capture());
+        assertTrue(failedPayload.getValue().contains("\"templateKind\":\"study_quiz\""));
+        assertTrue(failedPayload.getValue().contains("\"consolePath\":\"/tasks/runs/" + batchRunId + "\""));
+        assertFalse(failedPayload.getValue().contains(failedToken.toString()));
+    }
+
+    @Test
     void enqueueFailureNeverBreaksCaller() {
         when(deliveryMapper.enqueueForUser(any(), any(), any(), any()))
                 .thenThrow(new IllegalStateException("db down"));

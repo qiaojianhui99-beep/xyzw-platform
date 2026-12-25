@@ -82,7 +82,7 @@ public class ScheduledTaskService {
         requireOwnedTemplate(userId, request.templateId());
         List<UUID> targets = validateTargets(userId, request.targetTokenIds());
         UUID id = UUID.randomUUID();
-        taskMapper.insertTask(id, userId, request.templateId(), cron);
+        taskMapper.insertTask(id, userId, request.templateId(), cron, Boolean.TRUE.equals(request.startPaused()));
         for (UUID tokenId : targets) {
             targetMapper.insertTarget(id, tokenId, userId);
         }
@@ -150,7 +150,11 @@ public class ScheduledTaskService {
                 ErrorCode.TASK_TEMPLATE_NOT_FOUND);
     }
 
-    private List<UUID> validateTargets(UUID userId, List<UUID> tokenIds) {
+    public String cronZone() {
+        return workerProperties.resolveCronZone().getId();
+    }
+
+    List<UUID> validateTargets(UUID userId, List<UUID> tokenIds) {
         Set<UUID> unique = new LinkedHashSet<>(tokenIds);
         List<UUID> result = new ArrayList<>(unique.size());
         for (UUID tokenId : unique) {

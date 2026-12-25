@@ -10,13 +10,17 @@ import {
   ReloadOutlined,
   RightOutlined,
   SafetyCertificateOutlined,
+  ThunderboltOutlined,
   WarningOutlined,
 } from '@ant-design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Card, Col, Empty, Row, Space, Statistic, Tag, Tooltip, Typography } from 'antd'
 import { useNavigate } from 'react-router'
 import { dashboardApi } from '../../api/dashboard'
+import { gameTokensApi } from '../../api/gameTokens'
 import { queryKeys } from '../../api/queryKeys'
+import { tasksApi } from '../../api/tasks'
+import { RunStatusTag } from '../../components/common/StatusTags'
 import { useAuthStore } from '../../stores/authStore'
 import { deriveDashboardState } from '../../utils/dashboardOverview'
 import { formatDateTime } from '../../utils/format'
@@ -63,6 +67,39 @@ export function DashboardPage() {
     retry: false,
   })
 
+  const tokensQuery = useQuery({
+    queryKey: queryKeys.tokens,
+    queryFn: gameTokensApi.list,
+    retry: false,
+  })
+  const latestBatchQuery = useQuery({
+    queryKey: queryKeys.taskRuns('batch', 1, 1),
+    queryFn: () => tasksApi.listBatches(1, 1),
+    refetchInterval: 30_000,
+    retry: false,
+  })
+  const latestBatch = latestBatchQuery.data?.records?.[0]
+  const latestBatchDetail = useQuery({
+    queryKey: queryKeys.taskRunDetail(latestBatch?.id ?? ''),
+    queryFn: () => tasksApi.getRun(latestBatch!.id!),
+    enabled: Boolean(latestBatch?.id),
+    refetchInterval: (q) => (['PENDING', 'RUNNING'].includes(q.state.data?.status ?? '') ? 3000 : false),
+    retry: false,
+  })
+  const batchFailed = new Set<string>()
+  const batchUnknown = new Set<string>()
+  for (const step of latestBatchDetail.data?.steps ?? []) {
+    const cp = step.checkpoint as { accounts?: { tokenId: string; status: string }[] } | undefined
+    if (!Array.isArray(cp?.accounts)) continue
+    for (const entry of cp.accounts) {
+      if (entry?.status === 'FAILED') batchFailed.add(entry.tokenId)
+      if (entry?.status === 'UNKNOWN') batchUnknown.add(entry.tokenId)
+    }
+  }
+  const failedBatchAccounts = (tokensQuery.data ?? []).flatMap((t) =>
+    t.id && t.status === 'ACTIVE' && batchFailed.has(t.id) && !batchUnknown.has(t.id) ? [t.id] : [],
+  )
+
   const overview = overviewQuery.data
   const derived = deriveDashboardState(overview)
   const pendingCount = derived.pendingOrRunning
@@ -77,7 +114,7 @@ export function DashboardPage() {
   const hasAttention = derived.hasAttention
 
   return (
-    <Space direction="vertical" size={20} style={{ width: '100%' }}>
+    <Space orientation="vertical" size={20} style={{ width: '100%' }}>
       <Card className="console-card" styles={{ body: { padding: '20px 24px' } }}>
         <div
           style={{
@@ -100,6 +137,13 @@ export function DashboardPage() {
             <Button
               type="primary"
               size="large"
+              icon={<ThunderboltOutlined />}
+              onClick={() => navigate('/tasks/batch')}
+            >
+              批量日常
+            </Button>
+            <Button
+              size="large"
               icon={<QrcodeOutlined />}
               onClick={() => navigate('/tokens?action=wechat-qr')}
             >
@@ -114,11 +158,54 @@ export function DashboardPage() {
                 icon={<ReloadOutlined />}
                 aria-label="刷新概览"
                 loading={overviewQuery.isFetching}
-                onClick={() => void overviewQuery.refetch()}
+                onClick={() => {
+                  void overviewQuery.refetch()
+                  void latestBatchQuery.refetch()
+                }}
               />
             </Tooltip>
           </Space>
         </div>
+      </Card>
+
+      <Card className="console-card" styles={{ body: { padding: '16px 20px' } }}>
+        <Space wrap size={14}>
+          <Text strong>最近批量日常</Text>
+          {latestBatch?.id ? (
+            <>
+              <RunStatusTag status={latestBatchDetail.data?.status ?? latestBatch.status} />
+              <Text type="secondary">{formatDateTime(latestBatch.scheduledFor)}</Text>
+              {latestBatchDetail.data && <Text>失败账号 {batchFailed.size} 个</Text>}
+              {batchUnknown.size > 0 && (
+                <Text type="warning">另有 {batchUnknown.size} 个账号结果待核实</Text>
+              )}
+              <Button onClick={() => navigate(`/tasks/runs/${latestBatch.id}`)}>查看本次详情</Button>
+              {failedBatchAccounts.length > 0 && (
+                <Button
+                  onClick={() =>
+                    navigate(
+                      '/tasks/batch?' +
+                        new URLSearchParams(failedBatchAccounts.map((id) => ['account', id])),
+                    )
+                  }
+                >
+                  选择失败账号
+                </Button>
+              )}
+            </>
+          ) : (
+            <Text type="secondary">
+              {latestBatchQuery.isPending
+                ? '读取中…'
+                : latestBatchQuery.isError
+                  ? '读取记录失败'
+                  : '暂无执行记录'}
+            </Text>
+          )}
+          <Button type="link" onClick={() => navigate('/tasks/runs?taskId=batch')}>
+            批量执行历史
+          </Button>
+        </Space>
       </Card>
 
       <Row gutter={[16, 16]}>
@@ -129,7 +216,7 @@ export function DashboardPage() {
               value={overview?.activeTokens ?? 0}
               prefix={<KeyOutlined style={{ color: 'var(--color-accent)' }} />}
               suffix={<Text type="secondary" style={{ fontSize: 13 }}>/ {overview?.totalTokens ?? 0}</Text>}
-              valueStyle={{ fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}
+              styles={{ content: { fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' } }}
             />
           </Card>
         </Col>
@@ -148,10 +235,12 @@ export function DashboardPage() {
                   style={{ color: expiredTokens > 0 ? 'var(--color-error, #d4380d)' : 'var(--color-accent)' }}
                 />
               }
-              valueStyle={{
-                fontFamily: 'var(--font-mono)',
-                fontVariantNumeric: 'tabular-nums',
-                color: expiredTokens > 0 ? 'var(--color-error, #d4380d)' : undefined,
+              styles={{
+                content: {
+                  fontFamily: 'var(--font-mono)',
+                  fontVariantNumeric: 'tabular-nums',
+                  color: expiredTokens > 0 ? 'var(--color-error, #d4380d)' : undefined,
+                },
               }}
             />
           </Card>
@@ -163,7 +252,7 @@ export function DashboardPage() {
               value={overview?.enabledSchedules ?? 0}
               prefix={<CalendarOutlined style={{ color: 'var(--color-success)' }} />}
               suffix={<Text type="secondary" style={{ fontSize: 13 }}>/ {overview?.totalSchedules ?? 0}</Text>}
-              valueStyle={{ fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}
+              styles={{ content: { fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' } }}
             />
           </Card>
         </Col>
@@ -173,7 +262,7 @@ export function DashboardPage() {
               title="近 24 小时 Run"
               value={last24h?.total ?? 0}
               prefix={<ClockCircleOutlined style={{ color: 'var(--color-accent)' }} />}
-              valueStyle={{ fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}
+              styles={{ content: { fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' } }}
             />
             <Text type="secondary" style={{ fontSize: 12 }}>
               <span style={{ whiteSpace: 'nowrap' }}>成功 {last24h?.succeeded ?? 0}</span>
@@ -209,17 +298,17 @@ export function DashboardPage() {
                 type="success"
                 showIcon
                 icon={<CheckCircleOutlined />}
-                message="当前没有待处理的异常"
+                title="当前没有待处理的异常"
                 description="没有 UNKNOWN 步骤、过期待续期 Token 或近 24 小时失败的 Run。"
               />
             ) : (
-              <Space direction="vertical" size={12} style={{ width: '100%' }}>
+              <Space orientation="vertical" size={12} style={{ width: '100%' }}>
                 {unknownSteps > 0 && (
                   <Alert
                     type="warning"
                     showIcon
                     icon={<ExclamationCircleOutlined />}
-                    message={`${unknownSteps} 个步骤结果 UNKNOWN（涉及 ${unknownRuns} 个 Run）`}
+                    title={`${unknownSteps} 个步骤结果 UNKNOWN（涉及 ${unknownRuns} 个 Run）`}
                     description="结果未知的步骤不会自动重发，请先核对游戏内状态再决定下一步。"
                     action={
                       <Button
@@ -239,7 +328,7 @@ export function DashboardPage() {
                     type="error"
                     showIcon
                     icon={<WarningOutlined />}
-                    message={`${expiredTokens} 个 Token 已过期`}
+                    title={`${expiredTokens} 个 Token 已过期`}
                     description="请到 Token 保险箱使用微信扫码原地续期，续期会保留账号分组、计划与角色绑定。"
                     action={
                       <Button size="small" onClick={() => navigate('/tokens?action=renew-expired')}>
@@ -252,7 +341,7 @@ export function DashboardPage() {
                   <Alert
                     type="warning"
                     showIcon
-                    message={`近 24 小时有 ${last24h?.failed} 条 Run 失败`}
+                    title={`近 24 小时有 ${last24h?.failed} 条 Run 失败`}
                     description="可查看执行记录并按最近 Run 日志定位原因；UNKNOWN 步骤禁止盲目重试。"
                     action={
                       <Button size="small" onClick={() => navigate('/tasks/runs')}>
@@ -271,7 +360,7 @@ export function DashboardPage() {
             {trend.length === 0 ? (
               <Empty description="暂无趋势数据" />
             ) : (
-              <Space direction="vertical" size={8} style={{ width: '100%' }}>
+              <Space orientation="vertical" size={8} style={{ width: '100%' }}>
                 {trend.map((day) => {
                   const { total, succeeded, failed } = day
                   return (
@@ -330,7 +419,7 @@ export function DashboardPage() {
             {recentRuns.length === 0 ? (
               <Empty description="暂无 Run 记录" />
             ) : (
-              <Space direction="vertical" size={8} style={{ width: '100%' }}>
+              <Space orientation="vertical" size={8} style={{ width: '100%' }}>
                 {recentRuns.map((run: DashboardRun) => (
                   <div
                     key={run.id}
@@ -379,7 +468,7 @@ export function DashboardPage() {
             title="快捷入口"
             extra={<Tag icon={<SafetyCertificateOutlined />} color="blue">微信扫码唯一入口</Tag>}
           >
-            <Space direction="vertical" size={12} style={{ width: '100%' }}>
+            <Space orientation="vertical" size={12} style={{ width: '100%' }}>
               <div
                 style={{
                   display: 'flex',

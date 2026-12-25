@@ -15,6 +15,8 @@ import {
   Button,
   Card,
   Descriptions,
+  Switch,
+  Segmented,
   Form,
   Input,
   Modal,
@@ -26,6 +28,7 @@ import {
   type TableProps,
 } from 'antd'
 import { useMemo, useState } from 'react'
+import { useGamePreferences } from '../../stores/gamePreferences'
 import { authApi } from '../../api/auth'
 import { queryKeys } from '../../api/queryKeys'
 import { storageApi, type UserStorageMeta } from '../../api/storage'
@@ -43,6 +46,7 @@ import {
   validateStorageKey,
   type StorageEntryLike,
 } from '../../utils/storageSync'
+import { NotificationEndpointsCard } from './NotificationEndpointsCard'
 
 const { Text } = Typography
 
@@ -81,6 +85,7 @@ export function SettingsPage() {
   const { message } = App.useApp()
   const queryClient = useQueryClient()
 
+  const prefs = useGamePreferences()
   const currentUser = useAuthStore((s) => s.currentUser)
   const setAuth = useAuthStore((s) => s.setAuth)
   const themeMode = useUiStore((s) => s.themeMode)
@@ -161,7 +166,8 @@ export function SettingsPage() {
   const handleSyncPrefs = async () => {
     setSyncingPrefs(true)
     try {
-      const localValue = buildUserPreferences(themeMode, sidebarCollapsed)
+      const localValue = { ...buildUserPreferences(themeMode, sidebarCollapsed),
+        nickname: prefs.nickname, notifyOnFinish: prefs.notifyOnFinish }
       const outcome = await saveStorageKey(
         storageApi,
         USER_PREFERENCES_KEY,
@@ -193,6 +199,9 @@ export function SettingsPage() {
     if (typeof cloudPrefs.sidebarCollapsed === 'boolean') {
       setSidebarCollapsed(cloudPrefs.sidebarCollapsed)
     }
+    const saved = cloudEntry.value as { nickname?: unknown; notifyOnFinish?: unknown } | undefined
+    if (typeof saved?.nickname === 'string') prefs.update({ nickname: saved.nickname.slice(0, 32) })
+    if (typeof saved?.notifyOnFinish === 'boolean') prefs.update({ notifyOnFinish: saved.notifyOnFinish })
     message.success('已从云端恢复本地偏好')
   }
 
@@ -436,7 +445,7 @@ export function SettingsPage() {
       : 'null'
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
+    <Space orientation="vertical" size={16} style={{ width: '100%' }}>
       <Card
         className="console-card"
         title={
@@ -468,6 +477,15 @@ export function SettingsPage() {
             </Space>
           </Descriptions.Item>
         </Descriptions>
+        <Space wrap style={{ marginTop: 16 }}>
+          <Input aria-label="界面昵称" placeholder="界面昵称" maxLength={32} allowClear
+            value={prefs.nickname ?? ''} onChange={e => prefs.update({ nickname: e.target.value })} />
+          <Segmented value={themeMode} options={[{ label: '浅色', value: 'light' }, { label: '深色', value: 'dark' }]}
+            onChange={value => setThemeMode(value === 'dark' ? 'dark' : 'light')} />
+          <Space><Switch aria-label="完成提示" checked={prefs.notifyOnFinish ?? true}
+            onChange={value => prefs.update({ notifyOnFinish: value })} />任务页完成提示</Space>
+        </Space>
+        <div style={{ marginTop: 8 }}><Text type="secondary">偏好自动保存在本机，可在下方同步到云端。界面昵称不改变登录名。</Text></div>
       </Card>
 
       <Card
@@ -535,6 +553,8 @@ export function SettingsPage() {
         </Form>
       </Card>
 
+      <NotificationEndpointsCard />
+
       <Card
         className="console-card"
         title={
@@ -556,7 +576,7 @@ export function SettingsPage() {
           </Button>
         }
       >
-        <Space direction="vertical" size={14} style={{ width: '100%' }}>
+        <Space orientation="vertical" size={14} style={{ width: '100%' }}>
           {prefsQuery.isError && (
             <Alert
               type="error"
@@ -683,7 +703,7 @@ export function SettingsPage() {
         width={560}
         destroyOnHidden
       >
-        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+        <Space orientation="vertical" size={12} style={{ width: '100%' }}>
           {editorError && <Alert type="error" showIcon title={editorError} />}
           <div>
             <Text strong style={{ display: 'block', marginBottom: 4 }}>
@@ -747,7 +767,7 @@ export function SettingsPage() {
           </Space>
         }
       >
-        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+        <Space orientation="vertical" size={12} style={{ width: '100%' }}>
           <Alert
             type="warning"
             showIcon

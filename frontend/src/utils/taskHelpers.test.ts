@@ -33,6 +33,34 @@ const EXPECTED_BACKEND_PRESET_KINDS = [
   'boss_tower',
   'camp_challenge',
   'legacy_claim',
+  'study_quiz',
+  'bottle_reset',
+  'bottle_collect',
+  'arena_battle',
+  'camp_claim',
+  'legion_apply',
+  'camp_pet',
+  'genie_sweep',
+  'xuanwu_blessing',
+  'dream_select',
+  'skin_challenge',
+  'peach_claim',
+  'dream_shop',
+  'use_torch',
+  'push_levels',
+  'weird_use_items',
+  'weird_merge',
+  'weird_free',
+  'open_box_points',
+  'box_point_claim',
+  'hero_upgrade',
+  'book_upgrade',
+  'book_reward_claim',
+  'legion_buy_shard',
+  'legion_buy_skin',
+  'legacy_gift',
+  'month_fish',
+  'month_arena',
 ] as const
 
 describe('taskHelpers', () => {
@@ -103,8 +131,8 @@ describe('taskHelpers', () => {
     expect(shouldPollRunDetail({ status: 'SUCCEEDED', steps: [{ status: 'SUCCEEDED' }] })).toBe(false)
   })
 
-  it('covers all 19 backend PRESET_GAME_ACTIONS within kind and config limits', () => {
-    expect(GAME_TASK_PRESETS).toHaveLength(19)
+  it('covers all backend PRESET_GAME_ACTIONS within kind and config limits', () => {
+    expect(GAME_TASK_PRESETS).toHaveLength(EXPECTED_BACKEND_PRESET_KINDS.length)
     const keys = new Set<string>()
     const kinds = new Set<string>()
     for (const preset of GAME_TASK_PRESETS) {

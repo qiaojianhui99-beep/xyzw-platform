@@ -166,6 +166,12 @@ public class GameSessionManager {
                     if (sessionSlots.tryAcquire(100, TimeUnit.MILLISECONDS)) {
                         return;
                     }
+                    // 步骤按账号串行执行。槽位耗尽时释放本次执行已闲置的连接，
+                    // 避免持有全部槽位又等待下一个账号，尤其是目标数大于并发上限时。
+                    if (!sessions.isEmpty()) {
+                        var idle = sessions.entrySet().iterator().next();
+                        closeManaged(idle.getKey(), idle.getValue());
+                    }
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw new RunCanceledException("等待游戏连接槽位被中断");

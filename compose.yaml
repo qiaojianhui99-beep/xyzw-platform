@@ -69,6 +69,7 @@ services:
       XYZW_TRUST_FORWARDED_FOR: ${XYZW_TRUST_FORWARDED_FOR:-true}
       XYZW_API_DOCS_ENABLED: ${XYZW_API_DOCS_ENABLED:-false}
       XYZW_WORKER_ENABLED: "false"
+      XYZW_WORKER_CRON_ZONE: ${XYZW_WORKER_CRON_ZONE:-Asia/Shanghai}
       XYZW_ACTUATOR_EXPOSURE: ${XYZW_ACTUATOR_EXPOSURE:-health,prometheus}
       XYZW_NOTIFICATION_ALLOW_LOCAL_HTTP: "false"
       JAVA_OPTS: ${XYZW_API_JAVA_OPTS:--XX:MaxRAMPercentage=75.0 -Djava.security.egd=file:/dev/./urandom}

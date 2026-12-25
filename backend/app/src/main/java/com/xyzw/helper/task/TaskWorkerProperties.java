@@ -16,6 +16,9 @@ public class TaskWorkerProperties {
     /** 是否启动后台轮询（调度生成 Run、领取执行、租约回收）。 */
     private boolean enabled = false;
 
+    /** 仅消费单次批量执行，跳过定时计划扫描及其队列。 */
+    private boolean batchOnly = false;
+
     /** Worker 标识；为空时自动生成 hostname-pid-uuid。 */
     private String workerId = "";
 

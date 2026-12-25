@@ -4,6 +4,7 @@
  * - 检测到 config.steps 非空数组或已知字段类型不匹配时，保留高级 JSON 模式且不丢弃字段。
  */
 
+import { extraActions } from './batchCatalog'
 import { DEFAULT_BLACK_MARKET_PURCHASE_LIST } from './taskHelpers'
 
 export interface SelectOption<T extends string | number = string | number> {
@@ -417,7 +418,7 @@ const SCHEMAS: Record<string, TemplateFormSchema> = {
 
 export function getTemplateFormSchema(kind: string): TemplateFormSchema | null {
   const normalized = kind.trim().toLowerCase()
-  return SCHEMAS[normalized] ?? null
+  return Object.hasOwn(SCHEMAS, normalized) ? SCHEMAS[normalized] : extraActions.get(normalized) ?? null
 }
 
 /** 是否包含非空 steps 高级步骤编排。 */

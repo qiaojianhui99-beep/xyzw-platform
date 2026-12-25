@@ -71,7 +71,9 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -1570,6 +1572,221 @@ class GameSessionAndWorkerIntegrationTest {
         assertEquals(1, messagesFor("role_getroleinfo").size());
         assertFalse(allLogs(runId).contains("FATAL-CODE"));
     }
+
+    @Test
+    void sysFatalTokenExpiredMarksTokenExpiredAndFailsWithClearMessage() throws Exception {
+        UserEntity alice = createUser("sys_fatal_expired");
+        UUID token = insertEncryptedToken(alice, "过期号", "{\"token\":\"mock-sys-fatal-expired-token\"}");
+        wsServer.fatalOnConnectError = "token expired";
+        UUID run = createBatchRun(alice, List.of(token), List.of(Map.of("action", "role_sync", "params", Map.of())));
+
+        assertTrue(workerService.runOnce("worker-sys-fatal"));
+        assertEquals("FAILED", runMapper.findById(run).getStatus());
+        assertEquals("FAILED", stepMapper.findByRunId(run).get(0).getStatus());
+        assertEquals("EXPIRED", jdbc.queryForObject("select status from game_tokens where id=?", String.class, token));
+        assertEquals(1, jdbc.queryForObject("select count(*) from audit_logs where action='TOKEN_EXPIRED' and target_id=?",
+                Integer.class, token.toString()));
+        String logs = allLogs(run);
+        assertTrue(logs.contains("token expired") && logs.contains("重新扫码"), logs);
+    }
+
+    @Test
+    void batchRunWithThreeAccountsEvictsIdleSlotContinuesAfterFailureAndSkipsDependentStep() throws Exception {
+        UserEntity owner = createUser("p01_three_accounts");
+        String secret = "wx-p01-multi-acct-secret-123";
+        UUID token1 = insertEncryptedToken(owner, "跳过号", "{\"token\":\"" + secret + "-1\"}");
+        UUID token2 = insertEncryptedToken(owner, "失败号", "{\"token\":\"" + secret + "-2\"}");
+        UUID token3 = insertEncryptedToken(owner, "正常号", "{\"token\":\"" + secret + "-3\"}");
+
+        wsServer.enqueueResponse("bottlehelper_claim", 200160, Map.of());
+        wsServer.enqueueResponse("bottlehelper_claim", 200020, Map.of());
+        wsServer.enqueueResponse("bottlehelper_claim", 0, Map.of("ok", true));
+
+        String requestId = UUID.randomUUID().toString();
+        String payload = mapper.writeValueAsString(Map.of(
+                "requestId", requestId,
+                "targetTokenIds", List.of(token1.toString(), token2.toString(), token3.toString()),
+                "actions", List.of(
+                        Map.of("action", "bottle_collect", "params", Map.of()),
+                        Map.of("action", "role_sync", "params", Map.of())
+                )
+        ));
+
+        MvcResult created = mvc.perform(post("/api/v1/task-runs/batch")
+                        .header(AUTH, bearer(owner))
+                        .contentType("application/json")
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andReturn();
+        UUID runId = UUID.fromString(mapper.readTree(created.getResponse().getContentAsString())
+                .at("/data/id").asString());
+
+        mvc.perform(post("/api/v1/task-runs/batch")
+                        .header(AUTH, bearer(owner))
+                        .contentType("application/json")
+                        .content(payload))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("BATCH_RUN_DUPLICATE"));
+
+        assertTrue(workerService.runOnce("worker-p01-three"));
+        assertFalse(workerService.runOnce("worker-p01-three"));
+
+        assertEquals(3, messagesFor("bottlehelper_claim").size());
+        assertEquals(2, messagesFor("role_getroleinfo").size());
+        assertTrue(wsServer.acceptedConnections.get() >= 3, "3 个账号应能释放闲置槽位建立连接");
+
+        mvc.perform(get("/api/v1/task-runs/" + runId).header(AUTH, bearer(owner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("FAILED"))
+                .andExpect(jsonPath("$.data.steps[0].checkpoint.accounts[0].status").value("SKIPPED"))
+                .andExpect(jsonPath("$.data.steps[0].checkpoint.accounts[1].status").value("FAILED"))
+                .andExpect(jsonPath("$.data.steps[0].checkpoint.accounts[2].status").value("SUCCEEDED"))
+                .andExpect(jsonPath("$.data.steps[1].checkpoint.accounts[0].status").value("SUCCEEDED"))
+                .andExpect(jsonPath("$.data.steps[1].checkpoint.accounts[1].status").value("NOT_RUN"))
+                .andExpect(jsonPath("$.data.steps[1].checkpoint.accounts[2].status").value("SUCCEEDED"));
+
+        assertPersistenceHasNoCredentialLeak(secret);
+    }
+
+    @Test
+    void batchRunCancelMidFlightStopsSubsequentAccountsAndSteps() throws Exception {
+        UserEntity owner = createUser("p01_cancel_batch");
+        UUID token1 = insertEncryptedToken(owner, "取消测试1", "{\"token\":\"wx-cancel-1\"}");
+        UUID token2 = insertEncryptedToken(owner, "取消测试2", "{\"token\":\"wx-cancel-2\"}");
+        UUID token3 = insertEncryptedToken(owner, "取消测试3", "{\"token\":\"wx-cancel-3\"}");
+
+        String payload = mapper.writeValueAsString(Map.of(
+                "requestId", UUID.randomUUID().toString(),
+                "targetTokenIds", List.of(token1.toString(), token2.toString(), token3.toString()),
+                "actions", List.of(
+                        Map.of("action", "role_sync", "params", Map.of()),
+                        Map.of("action", "bottle_collect", "params", Map.of())
+                )
+        ));
+        MvcResult created = mvc.perform(post("/api/v1/task-runs/batch")
+                        .header(AUTH, bearer(owner))
+                        .contentType("application/json")
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andReturn();
+        UUID runId = UUID.fromString(mapper.readTree(created.getResponse().getContentAsString())
+                .at("/data/id").asString());
+
+        AtomicInteger syncCount = new AtomicInteger(0);
+        wsServer.commandHook = cmd -> {
+            if ("role_getroleinfo".equals(cmd) && syncCount.incrementAndGet() == 1) {
+                try {
+                    mvc.perform(post("/api/v1/task-runs/" + runId + "/cancel").header(AUTH, bearer(owner)))
+                            .andExpect(status().isOk());
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+            }
+        };
+
+        assertTrue(workerService.runOnce("worker-p01-cancel"));
+        assertEquals("CANCELED", runMapper.findById(runId).getStatus());
+        assertEquals(1, messagesFor("role_getroleinfo").size(), "取消后后续账号不应继续执行");
+        assertEquals(0, messagesFor("bottlehelper_claim").size(), "取消后下一步动作不应下发");
+        List<TaskRunStepEntity> steps = stepMapper.findByRunId(runId);
+        assertEquals("CANCELED", steps.get(0).getStatus());
+        assertEquals("CANCELED", steps.get(1).getStatus());
+    }
+
+    @Test
+    void standaloneReadOnlyAndFreeClaimActionsPerformNoSideEffects() throws Exception {
+        UserEntity owner = createUser("p02_standalone");
+        UUID tokenId = insertEncryptedToken(owner, "核对号", "{\"token\":\"wx-p02-standalone\"}");
+
+        wsServer.enqueueRoleSnapshot(Map.of(
+                "name", "测试咸鱼",
+                "level", 4000,
+                "power", 987654321L,
+                "levelId", 2345,
+                "items", Map.of(
+                        "1005", Map.of("quantity", 50),
+                        "2001", Map.of("quantity", 300),
+                        "2004", Map.of("quantity", 12)
+                )
+        ));
+        UUID syncRunId = createBatchRun(owner, List.of(tokenId), List.of(Map.of("action", "role_sync", "params", Map.of())));
+        assertTrue(workerService.runOnce("worker-p02"));
+        assertEquals(List.of("role_getroleinfo"), wsServer.receivedMessages.stream().map(GameMessage::cmd).toList());
+        mvc.perform(get("/api/v1/task-runs/" + syncRunId).header(AUTH, bearer(owner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("SUCCEEDED"))
+                .andExpect(jsonPath("$.data.steps[0].checkpoint.accounts[0].metrics.level").value(4000))
+                .andExpect(jsonPath("$.data.steps[0].checkpoint.accounts[0].metrics.levelId").value(2345))
+                .andExpect(jsonPath("$.data.steps[0].checkpoint.accounts[0].metrics.item2001").value(300));
+
+        wsServer.reset();
+        createBatchRun(owner, List.of(tokenId), List.of(Map.of("action", "bottle_reset", "params", Map.of())));
+        assertTrue(workerService.runOnce("worker-p02"));
+        assertEquals(List.of("bottlehelper_stop", "bottlehelper_start"),
+                wsServer.receivedMessages.stream().map(GameMessage::cmd).toList());
+
+        wsServer.reset();
+        createBatchRun(owner, List.of(tokenId), List.of(Map.of("action", "bottle_collect", "params", Map.of())));
+        assertTrue(workerService.runOnce("worker-p02"));
+        assertEquals(List.of("bottlehelper_claim"),
+                wsServer.receivedMessages.stream().map(GameMessage::cmd).toList());
+
+        wsServer.reset();
+        wsServer.setResponseBody("club_getinfo", Map.of(
+                "siege", Map.of(
+                        "taskProgress", Map.of("1", 1, "2", 0, "4", 3),
+                        "taskClaimedMap", Map.of("1", false, "2", false, "4", true)
+                )
+        ));
+        createBatchRun(owner, List.of(tokenId), List.of(Map.of("action", "camp_claim", "params", Map.of())));
+        assertTrue(workerService.runOnce("worker-p02"));
+        assertEquals(List.of("club_getinfo", "club_taskclaim"),
+                wsServer.receivedMessages.stream().map(GameMessage::cmd).toList());
+
+        wsServer.reset();
+        wsServer.setResponseBody("mergebox_getinfo", Map.of("mergeBox", Map.of("freeEnergy", 5)));
+        createBatchRun(owner, List.of(tokenId), List.of(Map.of("action", "weird_free", "params", Map.of())));
+        assertTrue(workerService.runOnce("worker-p02"));
+        assertEquals(List.of("mergebox_getinfo", "mergebox_claimfreeenergy"),
+                wsServer.receivedMessages.stream().map(GameMessage::cmd).toList());
+
+        wsServer.reset();
+        wsServer.enqueueResponse("mergebox_getinfo", 0, Map.of(
+                "mergeBox", Map.of(
+                        "gridMap", Map.of(
+                                "0", Map.of(
+                                        "0", Map.of("gridConfId", 0, "gridItemId", 10, "isLock", false),
+                                        "1", Map.of("gridConfId", 0, "gridItemId", 10, "isLock", false)
+                                )
+                        ),
+                        "taskMap", Map.of("251212208", 0),
+                        "taskClaimMap", Map.of()
+                )
+        ));
+        wsServer.enqueueResponse("mergebox_getinfo", 0, Map.of(
+                "mergeBox", Map.of("gridMap", Map.of(), "taskMap", Map.of("251212208", 0), "taskClaimMap", Map.of())));
+        createBatchRun(owner, List.of(tokenId), List.of(Map.of("action", "weird_merge", "params", Map.of("maxMergeRounds", 5))));
+        assertTrue(workerService.runOnce("worker-p02"));
+        assertEquals(List.of("mergebox_getinfo", "mergebox_mergeitem", "mergebox_getinfo"),
+                wsServer.receivedMessages.stream().map(GameMessage::cmd).toList());
+    }
+
+    private UUID createBatchRun(UserEntity owner, List<UUID> tokenIds, List<Map<String, Object>> actions) throws Exception {
+        String payload = mapper.writeValueAsString(Map.of(
+                "requestId", UUID.randomUUID().toString(),
+                "targetTokenIds", tokenIds.stream().map(UUID::toString).toList(),
+                "actions", actions
+        ));
+        MvcResult created = mvc.perform(post("/api/v1/task-runs/batch")
+                        .header(AUTH, bearer(owner))
+                        .contentType("application/json")
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andReturn();
+        return UUID.fromString(mapper.readTree(created.getResponse().getContentAsString())
+                .at("/data/id").asString());
+    }
+
     private UUID createRoutineRun(UserEntity owner, UUID tokenId, String config) throws Exception {
         UUID templateId = createTemplate(owner, "核心日常闭环", "daily_routine", config);
         UUID taskId = createTask(owner, templateId, "0 0 8 * * *", tokenId);
@@ -1800,6 +2017,7 @@ class GameSessionAndWorkerIntegrationTest {
         final Map<Integer, Integer> saveteamErrorByTeamId = new ConcurrentHashMap<>();
         volatile String dropResponseForCmd = null;
         volatile String fatalCloseOnCmd = null;
+        volatile String fatalOnConnectError = null;
         volatile int dropSaveteamOnCall = 0;
         volatile Consumer<String> commandHook = null;
         volatile String lastHandshakePath = "";
@@ -1840,6 +2058,7 @@ class GameSessionAndWorkerIntegrationTest {
             saveteamErrorByTeamId.clear();
             dropResponseForCmd = null;
             fatalCloseOnCmd = null;
+            fatalOnConnectError = null;
             dropSaveteamOnCall = 0;
             saveteamCalls.set(0);
             commandHook = null;
@@ -1924,6 +2143,19 @@ class GameSessionAndWorkerIntegrationTest {
                     return;
                 }
                 acceptedConnections.incrementAndGet();
+                String fatalErr = fatalOnConnectError;
+                if (fatalErr != null) {
+                    Map<String, Object> env = new LinkedHashMap<>();
+                    env.put("seq", 0L);
+                    env.put("ack", 0L);
+                    env.put("time", serverResponseTimeMs);
+                    env.put("cmd", "_sys/fatal");
+                    env.put("code", 1);
+                    env.put("error", fatalErr);
+                    byte[] encoded = GameEnvelopeCodec.encode(env, Channel.X);
+                    writeFrame(out, 0x2, encoded, true);
+                    return;
+                }
 
                 while (running && !socket.isClosed()) {
                     WsFrame frame = readFrame(in);

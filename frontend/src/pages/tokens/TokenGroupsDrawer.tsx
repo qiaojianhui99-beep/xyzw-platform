@@ -88,9 +88,9 @@ export function TokenGroupsDrawer({ open, onClose, groups, tokens }: TokenGroups
       }
       open={open}
       onClose={onClose}
-      width={500}
+      size={500}
     >
-      <Space direction="vertical" size={16} style={{ width: '100%' }}>
+      <Space orientation="vertical" size={16} style={{ width: '100%' }}>
         <Space.Compact style={{ width: '100%' }}>
           <Input
             value={newName}
@@ -148,7 +148,7 @@ export function TokenGroupsDrawer({ open, onClose, groups, tokens }: TokenGroups
                     当前没有可绑定的活跃账号
                   </Text>
                 ) : (
-                  <Space direction="vertical" size={6} style={{ width: '100%' }}>
+                  <Space orientation="vertical" size={6} style={{ width: '100%' }}>
                     {tokens.map((t) => {
                       const tid = t.id ?? ''
                       const checked = memberSet.has(tid)

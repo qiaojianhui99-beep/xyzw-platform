@@ -10,6 +10,16 @@ import java.util.function.BooleanSupplier;
 /** 步骤执行上下文：提供运行标识、目标账号列表、Run 作用域游戏会话池、细粒度日志回调与可中断等待。 */
 public final class StepContext {
 
+    private final java.util.Map<String, Long> metrics = new java.util.LinkedHashMap<>();
+
+    public void metric(String key, long value) {
+        metrics.put(key, value);
+    }
+
+    public java.util.Map<String, Long> metrics() {
+        return java.util.Map.copyOf(metrics);
+    }
+
     private final UUID runId;
     private final UUID taskId;
     private final UUID userId;

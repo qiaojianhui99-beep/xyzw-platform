@@ -146,7 +146,7 @@ export function TokenRolesDrawer({ token, onClose }: TokenRolesDrawerProps) {
       }
       open={Boolean(token)}
       onClose={onClose}
-      width={560}
+      size={560}
       extra={
         <Button type="primary" size="small" icon={<PlusOutlined />} onClick={openCreate}>
           新增角色

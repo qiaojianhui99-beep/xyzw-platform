@@ -44,6 +44,9 @@ async function installTokenVaultMock(context: BrowserContext, initialTokens: Moc
   await context.route('**/api/v1/auth/refresh', (route) =>
     route.fulfill({ json: ok({ accessToken: 'e2e-access-token', expiresIn: 900, user: USER }) }),
   )
+  await context.route('**/api/v1/task-runs/batch**', (route) =>
+    route.fulfill({ json: ok({ records: [], total: 0 }) }),
+  )
   await context.route(/\/api\/v1\/task-templates(\?.*)?$/, (route) => route.fulfill({ json: ok([]) }))
   await context.route(/\/api\/v1\/scheduled-tasks(\?.*)?$/, (route) => route.fulfill({ json: ok([]) }))
   await context.route('**/api/v1/dashboard/overview', (route) =>

@@ -301,6 +301,21 @@ class WechatQrApiIntegrationTest {
         assertEquals(1, jdbc.queryForObject(
                 "SELECT count(*) FROM game_roles WHERE token_id = ? AND role_key = 'role-renew' AND server = '100服'",
                 Integer.class, tokenId));
+        // 通过 REST 接口验证分组、定时计划均保留原 tokenId，且续期后可直接用于批量任务提交
+        mvc.perform(get("/api/v1/game-tokens/groups").header(AUTH, bearer(alice)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].tokenIds[0]").value(tokenId.toString()));
+        mvc.perform(get("/api/v1/scheduled-tasks").header(AUTH, bearer(alice)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].targetTokenIds[0]").value(tokenId.toString()));
+        mvc.perform(post("/api/v1/task-runs/batch")
+                        .header(AUTH, bearer(alice))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"requestId":"%s","targetTokenIds":["%s"],"actions":[{"action":"role_sync","params":{}}]}
+                                """.formatted(UUID.randomUUID(), tokenId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("PENDING"));
         String detail = jdbc.queryForObject(
                 "SELECT detail::text FROM audit_logs WHERE action = 'TOKEN_CREDENTIAL_ROTATED' AND target_id = ?",
                 String.class, tokenId.toString());
