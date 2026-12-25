@@ -428,6 +428,11 @@ async function installG4MockBackend(context: BrowserContext) {
       return
     }
 
+    if (path === '/notification-endpoints' && method === 'GET') {
+      await fulfillOk([])
+      return
+    }
+
     if (path === '/user-storage' && method === 'GET') {
       await fulfillOk(
         Array.from(storageEntries.values()).map(({ key, version, updatedAt }) => ({

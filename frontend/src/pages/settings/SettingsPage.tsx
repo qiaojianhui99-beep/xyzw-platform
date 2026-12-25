@@ -46,6 +46,7 @@ import {
   validateStorageKey,
   type StorageEntryLike,
 } from '../../utils/storageSync'
+import { NotificationEndpointsCard } from './NotificationEndpointsCard'
 
 const { Text } = Typography
 
@@ -551,6 +552,8 @@ export function SettingsPage() {
           </Button>
         </Form>
       </Card>
+
+      <NotificationEndpointsCard />
 
       <Card
         className="console-card"
