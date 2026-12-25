@@ -165,17 +165,86 @@ public class NotificationEventService {
         if (run == null) {
             return null;
         }
+        List<TaskRunStepEntity> steps = stepMapper.findByRunId(runId);
+        List<TaskRunStepEntity> safeSteps = steps == null ? List.of() : steps;
+        if (run.getTaskId() == null) {
+            UUID batchUserId = run.getBatchUserId();
+            if (batchUserId == null) {
+                return null;
+            }
+            BatchMeta meta = parseBatchMeta(run.getBatchConfig(), safeSteps);
+            return new RunContext(batchUserId, meta.templateKind(), run.getStatus(), safeSteps, meta.accountRef());
+        }
         ScheduledTaskEntity task = taskMapper.findById(run.getTaskId());
         if (task == null || task.getUserId() == null) {
             return null;
         }
         TaskTemplateEntity template = templateMapper.findById(task.getTemplateId());
-        List<TaskRunStepEntity> steps = stepMapper.findByRunId(runId);
         List<UUID> targetIds = targetMapper.findTokenIdsByTask(task.getId(), task.getUserId());
         String accountRef = targetIds == null || targetIds.isEmpty()
                 ? null : accountRefHasher.ref(targetIds.get(0));
         return new RunContext(task.getUserId(), template == null ? null : template.getKind(),
-                run.getStatus(), steps == null ? List.of() : steps, accountRef);
+                run.getStatus(), safeSteps, accountRef);
+    }
+
+    private BatchMeta parseBatchMeta(String batchConfig, List<TaskRunStepEntity> steps) {
+        String templateKind = "batch_daily";
+        UUID targetTokenId = findAffectedBatchTokenId(steps);
+        if (batchConfig != null && !batchConfig.isBlank()) {
+            try {
+                JsonNode root = objectMapper.readTree(batchConfig);
+                JsonNode actions = root.path("actions");
+                if (actions.isArray() && actions.size() == 1) {
+                    String singleAction = actions.get(0).path("action").asString("");
+                    if (!singleAction.isBlank()) {
+                        templateKind = singleAction;
+                    }
+                }
+                if (targetTokenId == null) {
+                    JsonNode targets = root.path("targetTokenIds");
+                    if (targets.isArray() && !targets.isEmpty()) {
+                        String rawId = targets.get(0).asString("");
+                        if (!rawId.isBlank()) {
+                            targetTokenId = UUID.fromString(rawId);
+                        }
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                // batch_config 解析异常时保留默认 templateKind，避免静默丢通知
+            }
+        }
+        String accountRef = targetTokenId == null ? null : accountRefHasher.ref(targetTokenId);
+        return new BatchMeta(templateKind, accountRef);
+    }
+
+    private UUID findAffectedBatchTokenId(List<TaskRunStepEntity> steps) {
+        TaskRunStepEntity failedStep = selectFailedStep(steps);
+        if (failedStep == null || failedStep.getCheckpoint() == null || failedStep.getCheckpoint().isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode accounts = objectMapper.readTree(failedStep.getCheckpoint()).path("accounts");
+            if (!accounts.isArray()) {
+                return null;
+            }
+            UUID firstFailed = null;
+            for (JsonNode entry : accounts) {
+                String st = entry.path("status").asString("");
+                String rawId = entry.path("tokenId").asString("");
+                if (rawId.isBlank()) {
+                    continue;
+                }
+                if ("UNKNOWN".equals(st)) {
+                    return UUID.fromString(rawId);
+                }
+                if ("FAILED".equals(st) && firstFailed == null) {
+                    firstFailed = UUID.fromString(rawId);
+                }
+            }
+            return firstFailed;
+        } catch (RuntimeException ignored) {
+            return null;
+        }
     }
 
     private static TaskRunStepEntity selectFailedStep(List<TaskRunStepEntity> steps) {
@@ -236,5 +305,8 @@ public class NotificationEventService {
 
     private record RunContext(UUID userId, String templateKind, String runStatus,
                               List<TaskRunStepEntity> steps, String accountRef) {
+    }
+
+    private record BatchMeta(String templateKind, String accountRef) {
     }
 }
