@@ -28,7 +28,9 @@
 | 6 | T06（索引与 CI 门禁） | `db739d8` | `feat(ops,ci): add V13 retention indexes and wire OpenAPI, api.gen.ts and Compose CI gates` |
 | 7 | T07（验证日志） | `f2243be` | `docs(migration): add T01-T07 execution and verification log (2026-12-25)` |
 | 8 | T08-1（Webhook 管理 UI） | `60b68eb` | `feat(settings): add Webhook notification endpoint CRUD card with masked target display` |
-| 9 | T08-2/3（真相源文档与隔离 UAT 脚本） | 本次提交 | `docs(migration): sync Phase 8 status matrices and add isolated UAT/PR checklist` |
+| 9 | T08-2/3（真相源文档与隔离 UAT 脚本） | `0b938e7` | `docs(migration): sync Phase 8 status matrices and add isolated UAT/PR checklist` |
+| 10 | T08-4（AntD 6 零警告清理） | `3e6a5e0` | `chore(frontend): remove Ant Design 6 deprecated props (Space/Statistic/Alert/Drawer) for zero E2E console warnings` |
+| 11 | T08-5（隔离栈全链冒烟留痕） | 本次提交 | `docs(migration): record isolated UAT stack smoke and zero-warning E2E evidence` |
 
 ---
 
@@ -82,6 +84,8 @@
 | 前端 Playwright E2E（三轮稳定复跑） | `cd frontend && pnpm exec playwright test --repeat-each=3` | **PASS**（Chromium，耗时 `3.7m`） | **39 / 39**（13 用例 × 3 轮；含 Webhook CRUD 脱敏不回显、批量页 5 用例、微信扫码续期、模板表单与 SSE 日志、双页签刷新） |
 | 旧计划迁移工具 | `cd scripts\migration && node --test` | **PASS**（`194.2ms`） | **7 / 7** |
 | 隔离联调脚本语法校验 | `scripts/ops/start-isolated-uat.ps1` PowerShell AST 解析 | **PASS** | 0 errors |
+| 隔离 UAT 栈端到端实跑（真实 JAR + 隔离 PG17/Redis8.2） | 启动隔离后端（15432/26379/18090）→ Webhook CRUD API → `migrate.mjs` 合成旧快照拒绝确认（exit 3, 0 写入）与确认导入（`--yes --verify-samples 2`, `PAUSED\|0 30 12 * * *`, `batch_daily\|3`, 下线竞猜整条跳过, `reveal 2/2`）→ `start-isolated-uat.ps1 -Action leak-scan` → `-Action stop` | **PASS** | Flyway V13 `true`；Webhook 零明文泄露；`leak-scan` 0/0/0/0 |
+| 前端 AntD 6 控制台告警清零复跑 | `cd frontend && pnpm exec playwright test`（13 用例，清理 `Space.direction`/`Statistic.valueStyle`/`Alert.message`/`Drawer.width` 后） | **PASS** | 13/13，**AntD 弃用警告 = 0** |
 | 开发编排校验 | `docker compose -f compose.dev.yaml config --quiet` | **PASS** | exit 0 |
 | 生产编排校验（占位 env） | `docker compose -f compose.yaml --env-file <tmp-placeholder.env> config --quiet` | **PASS**（`XYZW_WORKER_CRON_ZONE` 在 `api` 与 `worker` 均出现，共 2 处） | exit 0 |
 
@@ -93,8 +97,7 @@
 1. **真机全动作验证与旧计划真实快照预演未执行（P0-4 / P1-3）**：本轮按硬约束未执行真机验证（B2–B4 战斗/消耗动作及盐场开放时段实测）与真实老用户快照迁移预演；操作手册见 `docs/migration/PR-AND-UAT-CHECKLIST-2026-12-25.md`，`G8-VERIFICATION.md` 尚未生成。
 2. **分支推送、PR 合并与主工作区收口待审批**：需你明确批准后再执行 `git push` / `gh pr create`、归档根目录 zip 与备份重建 5432 主开发库卷。
 3. **根目录 `旧版页面保留清单.md` 待人工勾选签收**：13 个复选框仍需产品/你本人正式签收退出与延后边界。
-4. **Ant Design 6 弃用控制台警告（非阻断）**：E2E 过程中可见 Ant Design 6 针对旧属性（如 `Space.direction`、`Statistic.valueStyle`、`Alert.message`、`Drawer.width`）的浏览器告警，不影响功能与构建，可在后续 UI 清理中统一替换。
-5. **Artifact 链接离线说明**：当前会话使用网关凭证，无法直接读取 `art_01MANFN0B559Q4J4ZT2T6GHWZ3` / `art_01MANG60K9V3NE0871B7P6WCA9`，本轮以仓库内 `docs/migration/BLOCKERS-AND-RISKS-2026-12-25.md`、`docs/07`、`docs/09`、`docs/12`、`docs/ops/LIVE-GAME-DEBUG-GUIDE.md`、`docs/migration/README.md` 与任务指令为唯一实施依据。
+4. **Artifact 链接离线说明**：当前会话使用网关凭证，无法直接读取 `art_01MANFN0B559Q4J4ZT2T6GHWZ3` / `art_01MANG60K9V3NE0871B7P6WCA9`，本轮以仓库内 `docs/migration/BLOCKERS-AND-RISKS-2026-12-25.md`、`docs/07`、`docs/09`、`docs/12`、`docs/ops/LIVE-GAME-DEBUG-GUIDE.md`、`docs/migration/README.md` 与任务指令为唯一实施依据。
 
 ### 回滚方法
 - **代码回滚**：合流改动全部隔离在独立分支 `migrate/integration-20261225`（worktree `C:\TSCode\My\xyzw-worktrees\migrate-integration-20261225\xyzw-helper-v2`），未改动 `origin/main`（`d55dc7c`）、本地 `main`（`b4fb7c7`）或主工作区 81 项未提交改动；需要放弃或重做时直接 `git worktree remove` 并 `git branch -D migrate/integration-20261225` 即可零风险还原。
