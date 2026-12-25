@@ -6,17 +6,8 @@ export type TaskTemplatePayload = Omit<components['schemas']['TaskTemplateReques
   config?: Record<string, unknown>
 }
 export type ScheduledTask = components['schemas']['ScheduledTaskView']
-export type ScheduledTaskPayload = components['schemas']['ScheduledTaskRequest'] & {
-  startPaused?: boolean
-}
-export interface BatchRunPayload {
-  requestId: string
-  targetTokenIds: string[]
-  actions: Array<{
-    action: string
-    params?: Record<string, unknown>
-  }>
-}
+export type ScheduledTaskPayload = components['schemas']['ScheduledTaskRequest']
+export type BatchRunPayload = components['schemas']['BatchRunRequest']
 export type TaskRun = components['schemas']['TaskRunView']
 export type TaskRunDetail = components['schemas']['TaskRunDetailView']
 export type TaskRunStep = components['schemas']['TaskRunStepView']

@@ -165,6 +165,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/task-runs/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页查询当前用户的批量日常记录 */
+        get: operations["batches"];
+        put?: never;
+        /** 立即执行一次批量日常 */
+        post: operations["createBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/scheduled-tasks": {
         parameters: {
             query?: never;
@@ -560,6 +578,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/scheduled-tasks/cron-zone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 当前服务端计划任务时区 */
+        get: operations["cronZone"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/meta/health": {
         parameters: {
             query?: never;
@@ -719,31 +754,31 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         JsonNode: {
-            integralNumber?: boolean;
-            floatingPointNumber?: boolean;
-            number?: boolean;
-            pojo?: boolean;
-            int?: boolean;
-            long?: boolean;
-            /** @enum {string} */
-            nodeType?: "ARRAY" | "BINARY" | "BOOLEAN" | "MISSING" | "NULL" | "NUMBER" | "OBJECT" | "POJO" | "STRING";
-            string?: boolean;
-            missingNode?: boolean;
-            valueNode?: boolean;
-            container?: boolean;
+            empty?: boolean;
+            array?: boolean;
+            null?: boolean;
             object?: boolean;
-            short?: boolean;
-            double?: boolean;
-            bigDecimal?: boolean;
-            bigInteger?: boolean;
+            float?: boolean;
+            number?: boolean;
             /** @deprecated */
             textual?: boolean;
             boolean?: boolean;
             binary?: boolean;
-            array?: boolean;
-            empty?: boolean;
-            null?: boolean;
-            float?: boolean;
+            short?: boolean;
+            string?: boolean;
+            pojo?: boolean;
+            int?: boolean;
+            long?: boolean;
+            double?: boolean;
+            integralNumber?: boolean;
+            bigDecimal?: boolean;
+            /** @enum {string} */
+            nodeType?: "ARRAY" | "BINARY" | "BOOLEAN" | "MISSING" | "NULL" | "NUMBER" | "OBJECT" | "POJO" | "STRING";
+            valueNode?: boolean;
+            bigInteger?: boolean;
+            floatingPointNumber?: boolean;
+            missingNode?: boolean;
+            container?: boolean;
             embeddedValue?: boolean;
         };
         UserStoragePutRequest: {
@@ -790,6 +825,7 @@ export interface components {
             templateId: string;
             cron: string;
             targetTokenIds: string[];
+            startPaused?: boolean;
         };
         ApiResponseScheduledTaskView: {
             code?: string;
@@ -934,9 +970,17 @@ export interface components {
             /** Format: date-time */
             updatedAt?: string;
         };
-        CreateTaskRunRequest: {
-            /** Format: date-time */
-            scheduledFor: string;
+        Action: {
+            action: string;
+            params: {
+                [key: string]: unknown;
+            };
+        };
+        BatchRunRequest: {
+            /** Format: uuid */
+            requestId: string;
+            targetTokenIds: string[];
+            actions: components["schemas"]["Action"][];
         };
         ApiResponseTaskRunView: {
             code?: string;
@@ -960,6 +1004,10 @@ export interface components {
             startedAt?: string;
             /** Format: date-time */
             finishedAt?: string;
+        };
+        CreateTaskRunRequest: {
+            /** Format: date-time */
+            scheduledFor: string;
         };
         NotificationEndpointCreateRequest: {
             name: string;
@@ -1164,16 +1212,16 @@ export interface components {
             data?: components["schemas"]["ScheduledTaskView"][];
             requestId?: string;
         };
-        ApiResponseListNotificationEndpointView: {
-            code?: string;
-            message?: string;
-            data?: components["schemas"]["NotificationEndpointView"][];
-            requestId?: string;
-        };
         ApiResponseString: {
             code?: string;
             message?: string;
             data?: string;
+            requestId?: string;
+        };
+        ApiResponseListNotificationEndpointView: {
+            code?: string;
+            message?: string;
+            data?: components["schemas"]["NotificationEndpointView"][];
             requestId?: string;
         };
         ApiResponseListGameRoleView: {
@@ -1702,6 +1750,53 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseTaskRunDetailView"];
+                };
+            };
+        };
+    };
+    batches: {
+        parameters: {
+            query?: {
+                page?: number;
+                size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseTaskRunPage"];
+                };
+            };
+        };
+    };
+    createBatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchRunRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseTaskRunView"];
                 };
             };
         };
@@ -2321,6 +2416,26 @@ export interface operations {
                 };
                 content: {
                     "text/event-stream": components["schemas"]["SseEmitter"];
+                };
+            };
+        };
+    };
+    cronZone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseString"];
                 };
             };
         };
