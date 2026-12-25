@@ -367,6 +367,10 @@ async function installG4MockBackend(context: BrowserContext) {
       return
     }
 
+    if (path === '/task-runs/batch' && method === 'GET') {
+      await fulfillOk({ records: [], total: 0, page: 1, size: 1 })
+      return
+    }
     if (path === '/task-runs' && method === 'GET') {
       await fulfillOk({ records: runs, total: runs.length, page: 1, size: 20 })
       return

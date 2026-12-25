@@ -1,5 +1,10 @@
 import {
   AuditOutlined,
+  AppstoreOutlined,
+  FlagOutlined,
+  TrophyOutlined,
+  CheckSquareOutlined,
+  ThunderboltOutlined,
   CalendarOutlined,
   DashboardOutlined,
   FileTextOutlined,
@@ -16,12 +21,13 @@ import {
   TeamOutlined,
   UserOutlined,
 } from '@ant-design/icons'
-import { Button, Dropdown, Layout, Menu, Space, Tag, Tooltip, type MenuProps } from 'antd'
+import { Button, Drawer, Dropdown, Grid, Layout, Menu, Space, Tag, Tooltip, type MenuProps } from 'antd'
 import { useMemo, useState } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router'
 import { authApi } from '../../api/auth'
 import { queryClient } from '../../app/queryClient'
 import { useAuthStore } from '../../stores/authStore'
+import { useGamePreferences } from '../../stores/gamePreferences'
 import { useUiStore } from '../../stores/uiStore'
 import { broadcastAuth } from '../../utils/request'
 import { ChangePasswordModal } from './ChangePasswordModal'
@@ -31,6 +37,11 @@ const { Header, Sider, Content } = Layout
 const PAGE_TITLES: Array<{ match: (path: string) => boolean; title: string }> = [
   { match: (p) => p === '/', title: '控制台概览' },
   { match: (p) => p.startsWith('/tokens'), title: 'Token 保险箱' },
+  { match: (p) => p === '/game-features', title: '游戏功能' },
+  { match: (p) => p === '/legion-war', title: '实时盐场' },
+  { match: (p) => p === '/tasks/levels', title: '主线推关' },
+  { match: (p) => p === '/tasks/daily', title: '日常任务' },
+  { match: (p) => p.startsWith('/tasks/batch'), title: '批量日常' },
   { match: (p) => p.startsWith('/tasks/templates'), title: '任务模板' },
   { match: (p) => p.startsWith('/tasks/schedules'), title: '定时计划' },
   { match: (p) => p.startsWith('/tasks/runs'), title: '执行记录' },
@@ -42,6 +53,7 @@ const PAGE_TITLES: Array<{ match: (path: string) => boolean; title: string }> = 
 export function AppLayout() {
   const navigate = useNavigate()
   const location = useLocation()
+  const { nickname } = useGamePreferences()
   const currentUser = useAuthStore((s) => s.currentUser)
   const clearAuth = useAuthStore((s) => s.clearAuth)
   const themeMode = useUiStore((s) => s.themeMode)
@@ -50,11 +62,15 @@ export function AppLayout() {
   const setCollapsed = useUiStore((s) => s.setSidebarCollapsed)
   const [passwordModalOpen, setPasswordModalOpen] = useState(false)
 
+  const mobile = Grid.useBreakpoint().sm === false
+  const [drawerOpen, setDrawerOpen] = useState(false)
   const isAdmin = currentUser?.roles.includes('ROLE_ADMIN') ?? false
 
   const selectedKey = useMemo(() => {
     const p = location.pathname
+    if (['/game-features', '/legion-war', '/tasks/levels', '/tasks/daily'].includes(p)) return p
     if (p.startsWith('/tokens')) return '/tokens'
+    if (p.startsWith('/tasks/batch')) return '/tasks/batch'
     if (p.startsWith('/tasks/templates')) return '/tasks/templates'
     if (p.startsWith('/tasks/schedules')) return '/tasks/schedules'
     if (p.startsWith('/tasks/runs')) return '/tasks/runs'
@@ -73,6 +89,17 @@ export function AppLayout() {
     const base: NonNullable<MenuProps['items']> = [
       { key: '/', icon: <DashboardOutlined />, label: '控制台概览' },
       { key: '/tokens', icon: <KeyOutlined />, label: 'Token 保险箱' },
+      {
+        type: 'group',
+        label: collapsed ? undefined : '游戏助手',
+        children: [
+          { key: '/game-features', icon: <AppstoreOutlined />, label: '游戏功能' },
+          { key: '/tasks/daily', icon: <CheckSquareOutlined />, label: '日常任务' },
+          { key: '/tasks/batch', icon: <ThunderboltOutlined />, label: '批量日常' },
+          { key: '/tasks/levels', icon: <FlagOutlined />, label: '主线推关' },
+          { key: '/legion-war', icon: <TrophyOutlined />, label: '实时盐场' },
+        ],
+      },
       {
         type: 'group',
         label: collapsed ? undefined : '任务编排',
@@ -127,7 +154,13 @@ export function AppLayout() {
 
   return (
     <Layout style={{ minHeight: '100vh', background: 'var(--color-bg)' }}>
-      <Sider
+      {mobile ? (
+        <Drawer title="XYZW Console" placement="left" size={248} open={drawerOpen}
+          onClose={() => setDrawerOpen(false)} styles={{ body: { padding: 0 } }}>
+          <Menu mode="inline" selectedKeys={[selectedKey]} items={menuItems}
+            onClick={({ key }) => { setDrawerOpen(false); navigate(key) }} />
+        </Drawer>
+      ) : <Sider
         collapsible
         collapsed={collapsed}
         onCollapse={setCollapsed}
@@ -168,14 +201,14 @@ export function AppLayout() {
           onClick={({ key }) => navigate(key)}
           style={{ borderInlineEnd: 'none', paddingTop: 8, background: 'transparent' }}
         />
-      </Sider>
+      </Sider>}
 
       <Layout style={{ background: 'var(--color-bg)' }}>
         <Header
           style={{
             height: 56,
             lineHeight: '56px',
-            padding: '0 20px',
+            padding: mobile ? '0 10px' : '0 20px',
             background: 'var(--color-surface)',
             borderBottom: '1px solid var(--color-border)',
             display: 'flex',
@@ -187,12 +220,12 @@ export function AppLayout() {
           }}
         >
           <Space size={12}>
-            <Tooltip title={collapsed ? '展开侧边栏' : '收起侧边栏'}>
+            <Tooltip title={mobile || collapsed ? '展开侧边栏' : '收起侧边栏'}>
               <Button
                 type="text"
-                aria-label={collapsed ? '展开侧边栏' : '收起侧边栏'}
-                icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
-                onClick={() => setCollapsed(!collapsed)}
+                aria-label={mobile || collapsed ? '展开侧边栏' : '收起侧边栏'}
+                icon={mobile || collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+                onClick={() => mobile ? setDrawerOpen(true) : setCollapsed(!collapsed)}
               />
             </Tooltip>
             <span style={{ fontSize: 16, fontWeight: 600, color: 'var(--color-text-primary)' }}>
@@ -211,18 +244,18 @@ export function AppLayout() {
             </Tooltip>
 
             <Dropdown menu={{ items: userMenuItems }} placement="bottomRight" trigger={['click']}>
-              <Button type="text" style={{ height: 36, paddingInline: 10 }}>
+              <Button type="text" aria-label={mobile ? "用户菜单" : undefined} style={{ height: 36, paddingInline: 10 }}>
                 <Space size={8}>
                   <UserOutlined />
-                  <span>{currentUser?.displayName || currentUser?.username || '用户'}</span>
-                  {isAdmin && <Tag color="blue" style={{ marginInlineEnd: 0 }}>ADMIN</Tag>}
+                  {!mobile && <span>{nickname || currentUser?.displayName || currentUser?.username || '用户'}</span>}
+                  {!mobile && isAdmin && <Tag color="blue" style={{ marginInlineEnd: 0 }}>ADMIN</Tag>}
                 </Space>
               </Button>
             </Dropdown>
           </Space>
         </Header>
 
-        <Content style={{ padding: 24, maxWidth: 1440, width: '100%', margin: '0 auto' }}>
+        <Content style={{ padding: mobile ? 12 : 24, maxWidth: 1440, width: '100%', margin: '0 auto' }}>
           <Outlet />
         </Content>
       </Layout>

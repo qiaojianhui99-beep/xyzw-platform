@@ -12,7 +12,7 @@ import {
 } from './templateConfigForm'
 
 describe('templateConfigForm', () => {
-  it('provides form schemas for all 19 game presets and validates default configs', () => {
+  it('provides form schemas for all game presets and validates default configs', () => {
     for (const preset of GAME_TASK_PRESETS) {
       const schema = getTemplateFormSchema(preset.kind)
       expect(schema).not.toBeNull()

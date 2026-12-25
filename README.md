@@ -17,6 +17,18 @@
 
 后端验证：在 `backend/` 执行 `./mvnw verify`（Windows：`.\mvnw.cmd verify`），集成测试需要 Docker，自动创建独立 PostgreSQL 17 和 Redis 8.2 容器，不使用本地开发库。前端验证：在 `frontend/` 执行 `pnpm lint && pnpm typecheck && pnpm test && pnpm build`。
 
+## 旧版功能迁移
+
+接手开发先读[新版开发交接手册](docs/12-ENGINEERING-HANDOFF.md)，其中包含最新范围、启动步骤、待办工单和验收口径。游戏助手包含游戏功能、日常任务、批量日常、主线推关和盐场战况。当前有 47 个批量预设及独立只读盐场查询。
+
+## 批量日常
+
+在控制台或侧栏打开“批量日常” (`/tasks/batch`)，按组筛选并勾选账号，再按执行顺序勾选功能。齿轮可调整参数。点击“开始执行”会立即提交一次任务，最多选择 100 个可用账号。部分功能会消耗游戏资源。停止操作会取消后续执行，已完成的操作不会回滚。
+
+- `POST /api/v1/task-runs/batch` 提交账号 ID 与内置动作，按用户和请求编号去重。`V12__batch_runs.sql` 为单次任务保存独立快照，不创建模板或定时计划。
+- `GET /api/v1/task-runs/batch` 查询当前用户的批量记录。详情、日志流、轮询与取消沿用原有执行接口。刷新页面会显示最近一次批量执行，其他记录可在“执行记录”里选择“批量日常 · 单次执行”查看。
+- 升级时先停止旧 Worker，再由新版 API 执行 Flyway 迁移，然后启动新版 Worker。常规 Worker 接收两类任务。仅在本地运行批量日常时，可在 local 启动参数中加入 `--xyzw.worker.enabled=true --xyzw.worker.batch-only=true`，该进程会跳过定时扫描和计划任务队列。
+
 ## 默认管理员账号
 
 > 环境隔离：`V3__seed_admin.sql` 位于 `backend/app/src/main/resources/db/seed-local/`，仅 `local` / `test` profile 加载（`spring.flyway.locations: classpath:db/migration,classpath:db/seed-local`）。默认配置与 `prod` profile 仅加载 `classpath:db/migration`，**生产环境不会自动创建默认管理员账号**，需由运维手工初始化（见 [docs/03-AUTH-DESIGN.md](docs/03-AUTH-DESIGN.md) §1）。

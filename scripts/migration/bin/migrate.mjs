@@ -35,6 +35,12 @@ if (args.yes) {
   confirm = async (summary) => {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
     try {
+      for (const [index, plan] of summary.schedules.entries()) {
+        const status = plan.reason ?? '创建时暂停';
+        const steps = plan.steps?.map(step => step.name + JSON.stringify(step.params)).join(' → ') ?? '';
+        const time = plan.next?.map(t => new Date(t).toLocaleString('zh-CN', { timeZone: plan.zone })).join('、') ?? '';
+        console.log(`计划 #${index + 1} · ${status} · ${plan.targetCount ?? 0} 个账号 · ${steps} · ${plan.zone ?? ''} ${time}`);
+      }
       const answer = await rl.question(
         `待导入 ${summary.ready} 条，服务端判重 ${summary.duplicate} 条，跳过 ${summary.skipped} 条，失败 ${summary.failed} 条。确认写入？[y/N] `,
       );

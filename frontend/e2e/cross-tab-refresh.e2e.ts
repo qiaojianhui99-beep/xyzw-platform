@@ -47,6 +47,9 @@ async function installMockBackend(context: BrowserContext): Promise<RefreshProbe
   // 概览页挂载后会拉取业务列表统计，避免在纯 mock 测试中穿透到本机后端触发 401。
   await context.route('**/api/v1/game-tokens', (route) => route.fulfill({ json: ok([]) }))
   await context.route('**/api/v1/game-tokens/groups', (route) => route.fulfill({ json: ok([]) }))
+  await context.route('**/api/v1/task-runs/batch**', (route) =>
+    route.fulfill({ json: ok({ records: [], total: 0 }) }),
+  )
   await context.route(/\/api\/v1\/task-templates(\?.*)?$/, (route) => route.fulfill({ json: ok([]) }))
   await context.route(/\/api\/v1\/scheduled-tasks(\?.*)?$/, (route) => route.fulfill({ json: ok([]) }))
   await context.route('**/api/v1/dashboard/overview', (route) =>

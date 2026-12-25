@@ -40,7 +40,8 @@ import {
   type RunLogFilter,
 } from '../../utils/logFilter'
 import { apiErrorCode, apiErrorMessage } from '../../utils/request'
-import { shouldPollRunDetail } from '../../utils/taskHelpers'
+import { findGameTaskPreset, shouldPollRunDetail } from '../../utils/taskHelpers'
+import { AccountResults } from './AccountResults'
 import { describeRunLogMode, useRunLogs } from './useRunLogs'
 
 const { Text } = Typography
@@ -276,29 +277,33 @@ function StepItem({ step }: { step: TaskRunStep }) {
         <Tag className="mono-num" style={{ marginInlineEnd: 0 }}>
           步骤 {step.stepNo ?? '-'}
         </Tag>
-        <Text strong>{step.name || '未命名步骤'}</Text>
+        <Text strong>{findGameTaskPreset(step.name ?? '')?.label || step.name || '未命名步骤'}</Text>
         <RunStatusTag status={step.status} />
         <Text type="secondary" className="mono-num" style={{ fontSize: 12 }}>
           {formatDateTime(step.updatedAt)}
         </Text>
       </Space>
-      {checkpoint && (
-        <pre
-          className="mono-num"
-          style={{
-            margin: 0,
-            padding: '8px 10px',
-            borderRadius: 6,
-            background: 'var(--color-surface-muted)',
-            border: '1px solid var(--color-border)',
-            fontSize: 12,
-            whiteSpace: 'pre-wrap',
-            wordBreak: 'break-word',
-            color: 'var(--color-text-secondary)',
-          }}
-        >
-          {checkpoint}
-        </pre>
+      {Array.isArray((step.checkpoint as { accounts?: unknown } | undefined)?.accounts) ? (
+        <AccountResults steps={[step]} />
+      ) : (
+        checkpoint && (
+          <pre
+            className="mono-num"
+            style={{
+              margin: 0,
+              padding: '8px 10px',
+              borderRadius: 6,
+              background: 'var(--color-surface-muted)',
+              border: '1px solid var(--color-border)',
+              fontSize: 12,
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-word',
+              color: 'var(--color-text-secondary)',
+            }}
+          >
+            {checkpoint}
+          </pre>
+        )
       )}
     </Space>
   )
@@ -355,7 +360,7 @@ function RunDetailContent({ runId }: { runId: string }) {
             <Button
               type="text"
               icon={<ArrowLeftOutlined />}
-              onClick={() => navigate('/tasks/runs')}
+              onClick={() => navigate(run && !run.taskId ? '/tasks/runs?taskId=batch' : '/tasks/runs')}
               aria-label="返回执行记录列表"
             >
               返回列表
@@ -424,10 +429,10 @@ function RunDetailContent({ runId }: { runId: string }) {
               <Descriptions.Item label="Run ID">
                 <Text className="mono-num">{run.id}</Text>
               </Descriptions.Item>
-              <Descriptions.Item label="计划任务 ID">
-                <Text className="mono-num">{run.taskId}</Text>
+              <Descriptions.Item label={run.taskId ? '计划任务 ID' : '任务来源'}>
+                <Text className="mono-num">{run.taskId ?? '批量日常 · 单次执行'}</Text>
               </Descriptions.Item>
-              <Descriptions.Item label="计划时间">
+              <Descriptions.Item label={run.taskId ? '计划时间' : '提交时间'}>
                 <Text className="mono-num">{formatDateTime(run.scheduledFor)}</Text>
               </Descriptions.Item>
               <Descriptions.Item label="开始时间">

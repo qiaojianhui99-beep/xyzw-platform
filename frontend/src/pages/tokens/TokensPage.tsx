@@ -19,9 +19,11 @@ import {
   Card,
   Empty,
   Form,
+  Grid,
   Input,
   Modal,
   Popconfirm,
+  Popover,
   Select,
   Space,
   Table,
@@ -31,9 +33,10 @@ import {
   type TableProps,
 } from 'antd'
 import { useEffect, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import { gameTokensApi, type TokenSummary } from '../../api/gameTokens'
 import { queryKeys } from '../../api/queryKeys'
+import { useGamePreferences } from '../../stores/gamePreferences'
 import { formatDateTime } from '../../utils/format'
 import { apiErrorMessage } from '../../utils/request'
 import { TokenGroupsDrawer } from './TokenGroupsDrawer'
@@ -65,7 +68,27 @@ function renderStatusTag(status?: string) {
   )
 }
 
+function RoleSummary({ id }: { id: string }) {
+  const roles = useQuery({ queryKey: queryKeys.tokenRoles(id), queryFn: () => gameTokensApi.listRoles(id) })
+  if (roles.isPending) return <>读取中…</>
+  if (roles.isError) return <>角色信息读取失败</>
+  if (!roles.data.length) return <>未关联角色</>
+  return (
+    <div style={{ maxWidth: 230, maxHeight: 200, overflow: 'auto', overflowWrap: 'anywhere' }}>
+      {roles.data.map((r) => (
+        <div key={r.id}>
+          {r.server || '未知区服'} · {r.nickname || r.roleKey}
+        </div>
+      ))}
+    </div>
+  )
+}
+
 export function TokensPage() {
+  const prefs = useGamePreferences()
+  const navigate = useNavigate()
+  const mobile = Grid.useBreakpoint().md === false
+  const [selected, setSelected] = useState<string[]>([])
   const { message } = App.useApp()
   const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -156,17 +179,19 @@ export function TokensPage() {
       if (!q) return true
       return (
         (t.accountName ?? '').toLowerCase().includes(q)
+        || (prefs.notes?.[t.id ?? ''] ?? '').toLowerCase().includes(q)
         || (t.maskedHint ?? '').toLowerCase().includes(q)
         || (t.platform ?? '').toLowerCase().includes(q)
       )
     })
-  }, [tokens, groups, selectedGroupId, keyword])
+  }, [tokens, groups, selectedGroupId, keyword, prefs.notes])
 
   const openEditModal = (token: TokenSummary) => {
     setEditingToken(token)
     editForm.setFieldsValue({ accountName: token.accountName ?? '' })
   }
 
+  const targets = selected.filter((id) => tokens.some((t) => t.id === id && t.status === 'ACTIVE'))
   const columns: TableProps<TokenSummary>['columns'] = [
     {
       title: '账号名称',
@@ -175,6 +200,36 @@ export function TokensPage() {
       render: (name: string | undefined, record) => (
         <Space direction="vertical" size={2}>
           <Text strong>{name}</Text>
+          {record.id && (
+            <Typography.Text
+              type="secondary"
+              style={{ fontSize: 12 }}
+              editable={{
+                text: prefs.notes?.[record.id] ?? '',
+                maxLength: 60,
+                tooltip: '修改本机备注',
+                onChange: (value) =>
+                  prefs.update({ notes: { ...prefs.notes, [record.id!]: value.trim() } }),
+              }}
+            >
+              {prefs.notes?.[record.id] || '添加本机备注'}
+            </Typography.Text>
+          )}
+          <Space wrap size={8}>
+            {record.id && (
+              <Popover trigger="click" content={<RoleSummary id={record.id} />}>
+                <Button size="small" type="link" style={{ padding: 0 }}>
+                  查看区服
+                </Button>
+              </Popover>
+            )}
+            {record.id && record.status === 'ACTIVE' && (
+              <>
+                <Link to={'/tasks/batch?account=' + encodeURIComponent(record.id)}>批量日常</Link>
+                <Link to={'/game-features?account=' + encodeURIComponent(record.id)}>游戏功能</Link>
+              </>
+            )}
+          </Space>
           <Space size={4} wrap>
             <Tag color="green" style={{ marginInlineEnd: 0 }}>
               {record.platform === 'wechat' ? '微信扫码' : record.platform}
@@ -221,7 +276,7 @@ export function TokensPage() {
       title: '操作',
       key: 'actions',
       width: 320,
-      fixed: 'right',
+      fixed: mobile ? undefined : 'right',
       render: (_, record) => (
         <Space size={4}>
           {record.status === 'EXPIRED' && (
@@ -326,6 +381,15 @@ export function TokensPage() {
           </Space>
 
           <Space wrap>
+            <Button
+              disabled={!targets.length || targets.length > 100}
+              onClick={() =>
+                navigate('/tasks/batch?' + new URLSearchParams(targets.map((id) => ['account', id])))
+              }
+            >
+              批量日常（{targets.length}）
+            </Button>
+            {targets.length > 0 && <Button onClick={() => setSelected([])}>清空选择</Button>}
             <Button icon={<FolderOutlined />} onClick={() => setGroupsOpen(true)}>
               分组管理（{groups.length}）
             </Button>
@@ -366,7 +430,22 @@ export function TokensPage() {
           columns={columns}
           dataSource={filteredTokens}
           loading={tokensQuery.isPending}
-          scroll={{ x: 760 }}
+          rowSelection={{
+            selectedRowKeys: targets,
+            preserveSelectedRowKeys: true,
+            getCheckboxProps: (t) => ({
+              disabled: t.status !== 'ACTIVE',
+              'aria-label': '选择 ' + t.accountName,
+            }),
+            onChange: (keys) => {
+              if (keys.length > 100) {
+                message.warning('一次最多选择 100 个账号')
+                return
+              }
+              setSelected(keys.map(String))
+            },
+          }}
+          scroll={{ x: 1000 }}
           pagination={filteredTokens.length > 20 ? { pageSize: 20, showSizeChanger: false } : false}
           locale={{
             emptyText: (

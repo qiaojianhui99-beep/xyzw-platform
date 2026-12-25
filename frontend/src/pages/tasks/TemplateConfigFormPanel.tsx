@@ -335,9 +335,11 @@ export function TemplateConfigFormPanel({
                         max={field.max}
                         step={field.step ?? 1}
                         precision={0}
-                        value={value}
+                        value={value < field.min ? null : value}
+                        placeholder={field.defaultValue < field.min ? '必填' : undefined}
                         style={{ width: '100%' }}
                         onChange={(val) => {
+                          if (val === null && field.defaultValue < field.min) onChangeField(field.key, field.defaultValue)
                           if (typeof val === 'number' && Number.isFinite(val)) {
                             onChangeField(field.key, Math.trunc(val))
                           }

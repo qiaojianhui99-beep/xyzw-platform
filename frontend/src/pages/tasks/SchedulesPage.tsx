@@ -15,6 +15,7 @@ import {
   Card,
   Empty,
   Form,
+  Grid,
   Input,
   Modal,
   Popconfirm,
@@ -71,6 +72,7 @@ interface ScheduleFormValues {
 }
 
 export function SchedulesPage() {
+  const narrow = Grid.useBreakpoint().md === false
   const { message } = App.useApp()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -340,7 +342,7 @@ export function SchedulesPage() {
       title: '操作',
       key: 'actions',
       width: 300,
-      fixed: 'right',
+      fixed: narrow ? undefined : 'right',
       render: (_, record) => {
         const id = record.id ?? ''
         const isEnabled = record.status === 'ENABLED'

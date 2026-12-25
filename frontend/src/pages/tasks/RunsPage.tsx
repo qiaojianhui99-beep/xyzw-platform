@@ -1,6 +1,6 @@
 import { HistoryOutlined, ReloadOutlined, RightOutlined } from '@ant-design/icons'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Card, Empty, Select, Space, Table, Typography, type TableProps } from 'antd'
+import { Alert, Button, Card, Empty, Grid, Select, Space, Table, Typography, type TableProps } from 'antd'
 import { useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { queryKeys } from '../../api/queryKeys'
@@ -13,6 +13,7 @@ const { Text } = Typography
 const PAGE_SIZE = 20
 
 export function RunsPage() {
+  const narrow = Grid.useBreakpoint().md === false
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const [page, setPage] = useState(1)
@@ -37,12 +38,17 @@ export function RunsPage() {
     return map
   }, [templates])
 
-  const defaultTaskId = schedules.find((s) => s.status !== 'ARCHIVED')?.id ?? schedules[0]?.id ?? ''
+  const defaultTaskId =
+    schedules.find((s) => s.status !== 'ARCHIVED')?.id
+    ?? schedules[0]?.id
+    ?? (schedulesQuery.isPending ? '' : 'batch')
   const selectedTaskId = searchParams.get('taskId') ?? defaultTaskId
+  const batch = selectedTaskId === 'batch'
 
   const runsQuery = useQuery({
     queryKey: queryKeys.taskRuns(selectedTaskId, page, PAGE_SIZE),
-    queryFn: () => tasksApi.listRuns(selectedTaskId, page, PAGE_SIZE),
+    queryFn: () =>
+      batch ? tasksApi.listBatches(page, PAGE_SIZE) : tasksApi.listRuns(selectedTaskId, page, PAGE_SIZE),
     enabled: Boolean(selectedTaskId),
   })
 
@@ -76,7 +82,7 @@ export function RunsPage() {
       render: (status: string | undefined) => <RunStatusTag status={status} />,
     },
     {
-      title: '计划时间',
+      title: batch ? '提交时间' : '计划时间',
       dataIndex: 'scheduledFor',
       key: 'scheduledFor',
       width: 185,
@@ -112,7 +118,7 @@ export function RunsPage() {
       title: '操作',
       key: 'actions',
       width: 120,
-      fixed: 'right',
+      fixed: narrow ? undefined : 'right',
       render: (_, record) => (
         <Button
           type="link"
@@ -151,14 +157,17 @@ export function RunsPage() {
               value={selectedTaskId || undefined}
               onChange={handleSelectTask}
               placeholder="选择定时计划筛选 Run"
-              style={{ minWidth: 280 }}
-              options={schedules.map((s) => {
-                const tpl = s.templateId ? templateById.get(s.templateId) : undefined
-                return {
-                  value: s.id ?? '',
-                  label: `${tpl?.name ?? '未知模板'}${s.status === 'ARCHIVED' ? '（已删除）' : ''} · ${s.cron ?? ''}`,
-                }
-              })}
+              style={{ width: 'min(280px, 65vw)' }}
+              options={[
+                { value: 'batch', label: '批量日常 · 单次执行' },
+                ...schedules.map((s) => {
+                  const tpl = s.templateId ? templateById.get(s.templateId) : undefined
+                  return {
+                    value: s.id ?? '',
+                    label: `${tpl?.name ?? '未知模板'}${s.status === 'ARCHIVED' ? '（已删除）' : ''} · ${s.cron ?? ''}`,
+                  }
+                }),
+              ]}
             />
             {selectedTemplate && (
               <Text type="secondary" style={{ fontSize: 13 }}>
@@ -201,38 +210,32 @@ export function RunsPage() {
         />
       )}
 
-      {!schedulesQuery.isPending && schedules.length === 0 ? (
-        <Card className="console-card">
-          <Empty description="还没有定时计划，创建计划并手动触发后即可在此查看 Run 记录">
-            <Button type="primary" onClick={() => navigate('/tasks/schedules')}>
-              前往定时计划
-            </Button>
-          </Empty>
-        </Card>
-      ) : (
-        <Card className="console-card" styles={{ body: { padding: 0 } }}>
-          <Table<TaskRun>
-            rowKey={(r) => r.id ?? ''}
-            columns={columns}
-            dataSource={records}
-            loading={schedulesQuery.isPending || runsQuery.isPending}
-            scroll={{ x: 900 }}
-            pagination={{
-              current: page,
-              pageSize: PAGE_SIZE,
-              total,
-              showSizeChanger: false,
-              showTotal: (count) => `共 ${count} 条`,
-              onChange: (nextPage) => setPage(nextPage),
-            }}
-            locale={{
-              emptyText: (
-                <Empty description="该计划暂无 Run 记录，可在定时计划页点击“触发”手动生成" />
-              ),
-            }}
-          />
-        </Card>
-      )}
+      <Card className="console-card" styles={{ body: { padding: 0 } }}>
+        <Table<TaskRun>
+          rowKey={(r) => r.id ?? ''}
+          columns={columns}
+          dataSource={records}
+          loading={schedulesQuery.isPending || runsQuery.isPending}
+          scroll={{ x: 900 }}
+          pagination={{
+            current: page,
+            pageSize: PAGE_SIZE,
+            total,
+            showSizeChanger: false,
+            showTotal: (count) => `共 ${count} 条`,
+            onChange: (nextPage) => setPage(nextPage),
+          }}
+          locale={{
+            emptyText: batch ? (
+              <Empty description="暂无批量日常记录">
+                <Link to="/tasks/batch">前往批量日常</Link>
+              </Empty>
+            ) : (
+              <Empty description="该计划暂无 Run 记录，可在定时计划页点击“触发”手动生成" />
+            ),
+          }}
+        />
+      </Card>
     </Space>
   )
 }

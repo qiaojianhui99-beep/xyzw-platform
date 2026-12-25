@@ -13,6 +13,7 @@ import {
   Card,
   Empty,
   Form,
+  Grid,
   Input,
   Modal,
   Popconfirm,
@@ -25,6 +26,7 @@ import {
   type TableProps,
 } from 'antd'
 import { useMemo, useState } from 'react'
+import { manualOnly } from '../../utils/batchCatalog'
 import { queryKeys } from '../../api/queryKeys'
 import { tasksApi, type TaskTemplate } from '../../api/tasks'
 import { formatDateTime } from '../../utils/format'
@@ -75,10 +77,12 @@ function measureLiveBytes(configText: string): number {
   return new TextEncoder().encode(configText).length
 }
 
-const DAILY_AND_SINGLE_PRESETS = GAME_TASK_PRESETS.filter((p) => p.category !== 'batch')
-const BATCH_PRESETS = GAME_TASK_PRESETS.filter((p) => p.category === 'batch')
+const SAVABLE_PRESETS = GAME_TASK_PRESETS.filter((p) => !manualOnly(p.kind))
+const DAILY_AND_SINGLE_PRESETS = SAVABLE_PRESETS.filter((p) => p.category !== 'batch')
+const BATCH_PRESETS = SAVABLE_PRESETS.filter((p) => p.category === 'batch')
 
 export function TemplatesPage() {
+  const narrow = Grid.useBreakpoint().md === false
   const { message, modal } = App.useApp()
   const queryClient = useQueryClient()
 
@@ -281,6 +285,18 @@ export function TemplatesPage() {
       setConfigError(parsed.error)
       return
     }
+    const steps = parsed.value.steps
+    const hasManualStep =
+      Array.isArray(steps) &&
+      steps.some(
+        (s) =>
+          typeof (s as { action?: unknown } | null)?.action === 'string' &&
+          manualOnly((s as { action: string }).action),
+      )
+    if (manualOnly(values.kind) || hasManualStep) {
+      setConfigError('包含需要逐次确认的功能，请在批量日常页单次执行')
+      return
+    }
     setConfigError(null)
     saveMutation.mutate({
       id: editing?.id,
@@ -340,7 +356,7 @@ export function TemplatesPage() {
       title: '操作',
       key: 'actions',
       width: 160,
-      fixed: 'right',
+      fixed: narrow ? undefined : 'right',
       render: (_, record) => (
         <Space size={4}>
           <Tooltip title="编辑模板">
@@ -470,7 +486,7 @@ export function TemplatesPage() {
           onValuesChange={() => setIsDirty(true)}
         >
           <Form.Item
-            label={`真实游戏业务预设（共 ${GAME_TASK_PRESETS.length} 项，点击一键填充）`}
+            label={`真实游戏业务预设（共 ${SAVABLE_PRESETS.length} 项，点击一键填充）`}
             extra="套用预设会自动填入 Worker 支持的 task kind 与默认参数；有未保存改动时先二次确认"
           >
             <Space orientation="vertical" size={8} style={{ width: '100%' }}>
@@ -525,7 +541,7 @@ export function TemplatesPage() {
             name="kind"
             label="任务类型"
             rules={[{ required: true, whitespace: true, message: '请输入任务类型' }]}
-            extra="任务类型标识（最长 32 字符），内置 19 类游戏任务支持表单视图"
+            extra={`任务类型标识（最长 32 字符），内置 ${SAVABLE_PRESETS.length} 类游戏任务支持表单视图`}
           >
             <Input
               maxLength={32}

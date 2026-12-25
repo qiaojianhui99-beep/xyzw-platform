@@ -1,3 +1,5 @@
+import { extraPresets } from './batchCatalog'
+
 /** 任务模板/定时计划表单的前端校验与快捷勾选辅助（后端仍为最终校验权威）。 */
 
 export const MAX_TEMPLATE_CONFIG_BYTES = 64 * 1024
@@ -360,6 +362,7 @@ export const GAME_TASK_PRESETS: readonly GameTaskPreset[] = [
     description: '执行 legacy_claimhangup 领取功法残卷挂机奖励（无可领自动跳过）',
     config: {},
   },
+  ...extraPresets,
 ]
 
 export function findGameTaskPreset(kind: string): GameTaskPreset | undefined {

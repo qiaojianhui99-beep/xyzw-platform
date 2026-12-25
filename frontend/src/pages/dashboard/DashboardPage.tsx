@@ -10,13 +10,17 @@ import {
   ReloadOutlined,
   RightOutlined,
   SafetyCertificateOutlined,
+  ThunderboltOutlined,
   WarningOutlined,
 } from '@ant-design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Card, Col, Empty, Row, Space, Statistic, Tag, Tooltip, Typography } from 'antd'
 import { useNavigate } from 'react-router'
 import { dashboardApi } from '../../api/dashboard'
+import { gameTokensApi } from '../../api/gameTokens'
 import { queryKeys } from '../../api/queryKeys'
+import { tasksApi } from '../../api/tasks'
+import { RunStatusTag } from '../../components/common/StatusTags'
 import { useAuthStore } from '../../stores/authStore'
 import { deriveDashboardState } from '../../utils/dashboardOverview'
 import { formatDateTime } from '../../utils/format'
@@ -63,6 +67,39 @@ export function DashboardPage() {
     retry: false,
   })
 
+  const tokensQuery = useQuery({
+    queryKey: queryKeys.tokens,
+    queryFn: gameTokensApi.list,
+    retry: false,
+  })
+  const latestBatchQuery = useQuery({
+    queryKey: queryKeys.taskRuns('batch', 1, 1),
+    queryFn: () => tasksApi.listBatches(1, 1),
+    refetchInterval: 30_000,
+    retry: false,
+  })
+  const latestBatch = latestBatchQuery.data?.records?.[0]
+  const latestBatchDetail = useQuery({
+    queryKey: queryKeys.taskRunDetail(latestBatch?.id ?? ''),
+    queryFn: () => tasksApi.getRun(latestBatch!.id!),
+    enabled: Boolean(latestBatch?.id),
+    refetchInterval: (q) => (['PENDING', 'RUNNING'].includes(q.state.data?.status ?? '') ? 3000 : false),
+    retry: false,
+  })
+  const batchFailed = new Set<string>()
+  const batchUnknown = new Set<string>()
+  for (const step of latestBatchDetail.data?.steps ?? []) {
+    const cp = step.checkpoint as { accounts?: { tokenId: string; status: string }[] } | undefined
+    if (!Array.isArray(cp?.accounts)) continue
+    for (const entry of cp.accounts) {
+      if (entry?.status === 'FAILED') batchFailed.add(entry.tokenId)
+      if (entry?.status === 'UNKNOWN') batchUnknown.add(entry.tokenId)
+    }
+  }
+  const failedBatchAccounts = (tokensQuery.data ?? []).flatMap((t) =>
+    t.id && t.status === 'ACTIVE' && batchFailed.has(t.id) && !batchUnknown.has(t.id) ? [t.id] : [],
+  )
+
   const overview = overviewQuery.data
   const derived = deriveDashboardState(overview)
   const pendingCount = derived.pendingOrRunning
@@ -100,6 +137,13 @@ export function DashboardPage() {
             <Button
               type="primary"
               size="large"
+              icon={<ThunderboltOutlined />}
+              onClick={() => navigate('/tasks/batch')}
+            >
+              批量日常
+            </Button>
+            <Button
+              size="large"
               icon={<QrcodeOutlined />}
               onClick={() => navigate('/tokens?action=wechat-qr')}
             >
@@ -114,11 +158,54 @@ export function DashboardPage() {
                 icon={<ReloadOutlined />}
                 aria-label="刷新概览"
                 loading={overviewQuery.isFetching}
-                onClick={() => void overviewQuery.refetch()}
+                onClick={() => {
+                  void overviewQuery.refetch()
+                  void latestBatchQuery.refetch()
+                }}
               />
             </Tooltip>
           </Space>
         </div>
+      </Card>
+
+      <Card className="console-card" styles={{ body: { padding: '16px 20px' } }}>
+        <Space wrap size={14}>
+          <Text strong>最近批量日常</Text>
+          {latestBatch?.id ? (
+            <>
+              <RunStatusTag status={latestBatchDetail.data?.status ?? latestBatch.status} />
+              <Text type="secondary">{formatDateTime(latestBatch.scheduledFor)}</Text>
+              {latestBatchDetail.data && <Text>失败账号 {batchFailed.size} 个</Text>}
+              {batchUnknown.size > 0 && (
+                <Text type="warning">另有 {batchUnknown.size} 个账号结果待核实</Text>
+              )}
+              <Button onClick={() => navigate(`/tasks/runs/${latestBatch.id}`)}>查看本次详情</Button>
+              {failedBatchAccounts.length > 0 && (
+                <Button
+                  onClick={() =>
+                    navigate(
+                      '/tasks/batch?' +
+                        new URLSearchParams(failedBatchAccounts.map((id) => ['account', id])),
+                    )
+                  }
+                >
+                  选择失败账号
+                </Button>
+              )}
+            </>
+          ) : (
+            <Text type="secondary">
+              {latestBatchQuery.isPending
+                ? '读取中…'
+                : latestBatchQuery.isError
+                  ? '读取记录失败'
+                  : '暂无执行记录'}
+            </Text>
+          )}
+          <Button type="link" onClick={() => navigate('/tasks/runs?taskId=batch')}>
+            批量执行历史
+          </Button>
+        </Space>
       </Card>
 
       <Row gutter={[16, 16]}>

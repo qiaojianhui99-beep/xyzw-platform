@@ -6,7 +6,17 @@ export type TaskTemplatePayload = Omit<components['schemas']['TaskTemplateReques
   config?: Record<string, unknown>
 }
 export type ScheduledTask = components['schemas']['ScheduledTaskView']
-export type ScheduledTaskPayload = components['schemas']['ScheduledTaskRequest']
+export type ScheduledTaskPayload = components['schemas']['ScheduledTaskRequest'] & {
+  startPaused?: boolean
+}
+export interface BatchRunPayload {
+  requestId: string
+  targetTokenIds: string[]
+  actions: Array<{
+    action: string
+    params?: Record<string, unknown>
+  }>
+}
 export type TaskRun = components['schemas']['TaskRunView']
 export type TaskRunDetail = components['schemas']['TaskRunDetailView']
 export type TaskRunStep = components['schemas']['TaskRunStepView']
@@ -33,6 +43,8 @@ export const tasksApi = {
   },
 
   // 计划任务
+  cronZone: async (): Promise<string> => unwrap<string>(await http.get('/scheduled-tasks/cron-zone')),
+
   listScheduled: async (includeArchived = false): Promise<ScheduledTask[]> =>
     unwrap<ScheduledTask[]>(
       await http.get('/scheduled-tasks', {
@@ -55,6 +67,12 @@ export const tasksApi = {
 
   resumeScheduled: async (id: string): Promise<ScheduledTask> =>
     unwrap<ScheduledTask>(await http.post(`/scheduled-tasks/${encodeURIComponent(id)}/resume`)),
+
+  createBatch: async (payload: BatchRunPayload): Promise<TaskRun> =>
+    unwrap<TaskRun>(await http.post('/task-runs/batch', payload)),
+
+  listBatches: async (page = 1, size = 20): Promise<TaskRunPage> =>
+    unwrap<TaskRunPage>(await http.get('/task-runs/batch', { params: { page, size } })),
 
   // Run 与日志
   createRun: async (taskId: string, scheduledFor?: string): Promise<TaskRun> =>
