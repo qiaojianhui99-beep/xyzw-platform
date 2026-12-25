@@ -445,7 +445,7 @@ export function SettingsPage() {
       : 'null'
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
+    <Space orientation="vertical" size={16} style={{ width: '100%' }}>
       <Card
         className="console-card"
         title={
@@ -576,7 +576,7 @@ export function SettingsPage() {
           </Button>
         }
       >
-        <Space direction="vertical" size={14} style={{ width: '100%' }}>
+        <Space orientation="vertical" size={14} style={{ width: '100%' }}>
           {prefsQuery.isError && (
             <Alert
               type="error"
@@ -703,7 +703,7 @@ export function SettingsPage() {
         width={560}
         destroyOnHidden
       >
-        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+        <Space orientation="vertical" size={12} style={{ width: '100%' }}>
           {editorError && <Alert type="error" showIcon title={editorError} />}
           <div>
             <Text strong style={{ display: 'block', marginBottom: 4 }}>
@@ -767,7 +767,7 @@ export function SettingsPage() {
           </Space>
         }
       >
-        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+        <Space orientation="vertical" size={12} style={{ width: '100%' }}>
           <Alert
             type="warning"
             showIcon

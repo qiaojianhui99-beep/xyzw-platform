@@ -235,7 +235,7 @@ export function AuditLogsPage() {
   ]
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
+    <Space orientation="vertical" size={16} style={{ width: '100%' }}>
       <Card className="console-card" styles={{ body: { padding: '16px 20px' } }}>
         <Space wrap size={12}>
           <AutoComplete

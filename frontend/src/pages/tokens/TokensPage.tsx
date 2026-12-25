@@ -198,7 +198,7 @@ export function TokensPage() {
       dataIndex: 'accountName',
       key: 'accountName',
       render: (name: string | undefined, record) => (
-        <Space direction="vertical" size={2}>
+        <Space orientation="vertical" size={2}>
           <Text strong>{name}</Text>
           {record.id && (
             <Typography.Text
@@ -346,7 +346,7 @@ export function TokensPage() {
   ]
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
+    <Space orientation="vertical" size={16} style={{ width: '100%' }}>
       <Card className="console-card" styles={{ body: { padding: '16px 20px' } }}>
         <div
           style={{
@@ -414,7 +414,7 @@ export function TokensPage() {
         <Alert
           type="error"
           showIcon
-          message="加载账号列表失败"
+          title="加载账号列表失败"
           description={apiErrorMessage(tokensQuery.error)}
           action={
             <Button size="small" onClick={() => void tokensQuery.refetch()}>

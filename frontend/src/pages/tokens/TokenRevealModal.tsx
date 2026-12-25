@@ -99,11 +99,11 @@ export function TokenRevealModal({ token, onClose }: TokenRevealModalProps) {
         )
       }
     >
-      <Space direction="vertical" size={14} style={{ width: '100%' }}>
+      <Space orientation="vertical" size={14} style={{ width: '100%' }}>
         <Alert
           type="warning"
           showIcon
-          message="高敏感操作提示"
+          title="高敏感操作提示"
           description="查看明文凭据会强制写入系统审计日志（TOKEN_REVEAL），并受每小时 10 次独立限流保护。关闭弹窗后明文将立即从页面内存清除。"
         />
 
@@ -115,7 +115,7 @@ export function TokenRevealModal({ token, onClose }: TokenRevealModalProps) {
           </Text>
         </div>
 
-        {errorText && <Alert type="error" showIcon message={errorText} />}
+        {errorText && <Alert type="error" showIcon title={errorText} />}
 
         {currentRevealed && (
           <Input.TextArea

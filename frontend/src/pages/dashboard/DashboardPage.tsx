@@ -114,7 +114,7 @@ export function DashboardPage() {
   const hasAttention = derived.hasAttention
 
   return (
-    <Space direction="vertical" size={20} style={{ width: '100%' }}>
+    <Space orientation="vertical" size={20} style={{ width: '100%' }}>
       <Card className="console-card" styles={{ body: { padding: '20px 24px' } }}>
         <div
           style={{
@@ -216,7 +216,7 @@ export function DashboardPage() {
               value={overview?.activeTokens ?? 0}
               prefix={<KeyOutlined style={{ color: 'var(--color-accent)' }} />}
               suffix={<Text type="secondary" style={{ fontSize: 13 }}>/ {overview?.totalTokens ?? 0}</Text>}
-              valueStyle={{ fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}
+              styles={{ content: { fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' } }}
             />
           </Card>
         </Col>
@@ -235,10 +235,12 @@ export function DashboardPage() {
                   style={{ color: expiredTokens > 0 ? 'var(--color-error, #d4380d)' : 'var(--color-accent)' }}
                 />
               }
-              valueStyle={{
-                fontFamily: 'var(--font-mono)',
-                fontVariantNumeric: 'tabular-nums',
-                color: expiredTokens > 0 ? 'var(--color-error, #d4380d)' : undefined,
+              styles={{
+                content: {
+                  fontFamily: 'var(--font-mono)',
+                  fontVariantNumeric: 'tabular-nums',
+                  color: expiredTokens > 0 ? 'var(--color-error, #d4380d)' : undefined,
+                },
               }}
             />
           </Card>
@@ -250,7 +252,7 @@ export function DashboardPage() {
               value={overview?.enabledSchedules ?? 0}
               prefix={<CalendarOutlined style={{ color: 'var(--color-success)' }} />}
               suffix={<Text type="secondary" style={{ fontSize: 13 }}>/ {overview?.totalSchedules ?? 0}</Text>}
-              valueStyle={{ fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}
+              styles={{ content: { fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' } }}
             />
           </Card>
         </Col>
@@ -260,7 +262,7 @@ export function DashboardPage() {
               title="近 24 小时 Run"
               value={last24h?.total ?? 0}
               prefix={<ClockCircleOutlined style={{ color: 'var(--color-accent)' }} />}
-              valueStyle={{ fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}
+              styles={{ content: { fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' } }}
             />
             <Text type="secondary" style={{ fontSize: 12 }}>
               <span style={{ whiteSpace: 'nowrap' }}>成功 {last24h?.succeeded ?? 0}</span>
@@ -296,17 +298,17 @@ export function DashboardPage() {
                 type="success"
                 showIcon
                 icon={<CheckCircleOutlined />}
-                message="当前没有待处理的异常"
+                title="当前没有待处理的异常"
                 description="没有 UNKNOWN 步骤、过期待续期 Token 或近 24 小时失败的 Run。"
               />
             ) : (
-              <Space direction="vertical" size={12} style={{ width: '100%' }}>
+              <Space orientation="vertical" size={12} style={{ width: '100%' }}>
                 {unknownSteps > 0 && (
                   <Alert
                     type="warning"
                     showIcon
                     icon={<ExclamationCircleOutlined />}
-                    message={`${unknownSteps} 个步骤结果 UNKNOWN（涉及 ${unknownRuns} 个 Run）`}
+                    title={`${unknownSteps} 个步骤结果 UNKNOWN（涉及 ${unknownRuns} 个 Run）`}
                     description="结果未知的步骤不会自动重发，请先核对游戏内状态再决定下一步。"
                     action={
                       <Button
@@ -326,7 +328,7 @@ export function DashboardPage() {
                     type="error"
                     showIcon
                     icon={<WarningOutlined />}
-                    message={`${expiredTokens} 个 Token 已过期`}
+                    title={`${expiredTokens} 个 Token 已过期`}
                     description="请到 Token 保险箱使用微信扫码原地续期，续期会保留账号分组、计划与角色绑定。"
                     action={
                       <Button size="small" onClick={() => navigate('/tokens?action=renew-expired')}>
@@ -339,7 +341,7 @@ export function DashboardPage() {
                   <Alert
                     type="warning"
                     showIcon
-                    message={`近 24 小时有 ${last24h?.failed} 条 Run 失败`}
+                    title={`近 24 小时有 ${last24h?.failed} 条 Run 失败`}
                     description="可查看执行记录并按最近 Run 日志定位原因；UNKNOWN 步骤禁止盲目重试。"
                     action={
                       <Button size="small" onClick={() => navigate('/tasks/runs')}>
@@ -358,7 +360,7 @@ export function DashboardPage() {
             {trend.length === 0 ? (
               <Empty description="暂无趋势数据" />
             ) : (
-              <Space direction="vertical" size={8} style={{ width: '100%' }}>
+              <Space orientation="vertical" size={8} style={{ width: '100%' }}>
                 {trend.map((day) => {
                   const { total, succeeded, failed } = day
                   return (
@@ -417,7 +419,7 @@ export function DashboardPage() {
             {recentRuns.length === 0 ? (
               <Empty description="暂无 Run 记录" />
             ) : (
-              <Space direction="vertical" size={8} style={{ width: '100%' }}>
+              <Space orientation="vertical" size={8} style={{ width: '100%' }}>
                 {recentRuns.map((run: DashboardRun) => (
                   <div
                     key={run.id}
@@ -466,7 +468,7 @@ export function DashboardPage() {
             title="快捷入口"
             extra={<Tag icon={<SafetyCertificateOutlined />} color="blue">微信扫码唯一入口</Tag>}
           >
-            <Space direction="vertical" size={12} style={{ width: '100%' }}>
+            <Space orientation="vertical" size={12} style={{ width: '100%' }}>
               <div
                 style={{
                   display: 'flex',
