@@ -3,8 +3,8 @@
 | 项目 | 内容 |
 |---|---|
 | 文档性质 | 当前进度盘点、下一步执行顺序、门禁与执行记录 |
-| 编写日期 | 2026-12-19 |
-| 编写基线 | `97e7421`（Phase 0～7 / G0～G7 已通过，G7 验收见 `docs/api/G7-VERIFICATION.md`） |
+| 编写日期 | 2026-12-25（由 2026-12-19 基线同步刷新） |
+| 编写基线 | `migrate/integration-20261225`（基于 `origin/main` `d55dc7c` 合流产线 C、修复数据断层、补齐 Webhook UI 与 CI 门禁） |
 | 主要读者 | 项目维护者、后续接手的开发者、协助编码与评审的 AI 会话 |
 | 使用方法 | 先读第 0～2 节确认位置；按第 6～8 节推进 Phase 8 与 G8；每完成一项在附录 A 回填；未过门禁不进入下一阶段 |
 | 细节依据 | `docs/01`～`06`、`docs/05a`、`docs/08-PHASE7-GAME-EXECUTOR-PLAN.md`、`docs/09-PHASE8-PRODUCTION-HARDENING-PLAN.md`、`docs/ops/*`、`docs/api/G3`～`G7-VERIFICATION.md`、`docs/adr/0004`、`docs/adr/0005`、`docs/migration/README.md` |
@@ -13,7 +13,7 @@
 
 ## 0. 执行摘要
 
-当前基线：**Phase 0～7 已全部归档，G0～G7 已通过**（2026-12-19，G7 记录见 `docs/api/G7-VERIFICATION.md`）。下一阶段是 **Phase 8（生产上线前加固、真机全动作验证与可观测运维）**；Phase 8 当前为**部分实施**：P8-1 已实现并完成本地定向/真实页面验证；P8-2～P8-4 与 G8 尚未完成，未通过 G8 前不得把 Phase 8 标成已完成。
+当前基线：**Phase 0～7 已全部归档，G0～G7 已通过**（2026-12-19，G7 记录见 `docs/api/G7-VERIFICATION.md`）。2026-12-25 已在独立分支 `migrate/integration-20261225` 完成三线合流与 Phase 8 核心工程落地：**P8-1 全部四项、P8-3（Prometheus 指标、Webhook 前后端、Dashboard 聚合与批量 Run 兼容、保留清理 + V13 索引、死代码清理）与 P8-4（OpenAPI 快照、`api.gen.ts` 漂移与 Compose CI 门禁）均已实现并通过全量容器测试**；**P8-2 真机 B2～B4、老用户脱敏快照预演、Stage 0～3 与 G8 仍待实跑**，未通过 G8 前不得标为 Phase 8 完成，也不得提前生成 `docs/api/G8-VERIFICATION.md`。
 
 执行状态：
 
@@ -36,23 +36,23 @@
 | Phase 6 | 多阶段镜像、`compose.yaml`、Nginx 同源反代、备份恢复、灰度回滚 | G6 通过：后端 167/167、前端 39/39、E2E 15/15、迁移 3/3；恢复 RTO `16.49s` | 完成（生产实际放量待上线窗口） |
 | Phase 7 第一批 | 真实游戏 WSS 会话层、10 类基础预设、通用 `game`/`game_cmd`、嵌入式 RFC 6455 测试、模板一键预设 | 已落地（`10b8d99`）：后端 173/173、前端 40/40、E2E 15/15、迁移 3/3 | 完成 |
 | Phase 7 第二批 | 核心日常闭环、9 类高频批量动作、前端配置与日志筛选、微信扫码加固、真机测试号首测 | **G7 通过**（2026-12-19）：后端 **230/230**、前端 **49/49**、E2E **18/18**、迁移 **3/3** | 完成 |
-| Phase 8 | 生产 Cron 时区、编排参数、跨 Worker 同账号锁、Token 过期/原地续期、17 类动作真机放开、指标告警、保留治理、KeyRing 与灰度门禁 | P8-1 已实现；计划与执行记录见 `docs/09-PHASE8-PRODUCTION-HARDENING-PLAN.md`；G8 尚未生成 | **P8-1 已实现 / P8-2～P8-4 待实施** |
+| Phase 8 | 生产 Cron 时区、编排参数、跨 Worker 同账号锁、Token 过期/原地续期、47 预设与批量日常合流、Prometheus/Webhook 前后端/保留治理+V13 索引、CI 契约/Compose 门禁；剩余真机 B2～B4、旧快照预演与 Stage 0～3 | P8-1/P8-3/P8-4 CI 已落地并通过全量 Testcontainers 回归（见 `docs/migration/EXECUTION-LOG-2026-12-25.md`）；G8 尚未生成 | **代码与容器门禁已就绪 / P8-2 真机 B2～B4 与灰度待实跑** |
 
-> 当前 OpenAPI 为 **38 个 path、65 个 schema**（`docs/api/openapi-v1.json`，OpenAPI 3.1.0）。Phase 8 若新增/变更 REST 接口，必须同步重新导出 OpenAPI 并执行 `pnpm generate:api`；未新增接口时不要无意义改写契约。
+> 当前 OpenAPI 为 **43 个 path、77 个 schema**（`docs/api/openapi-v1.json`，OpenAPI 3.1.0），由 `OpenApiSnapshotIntegrationTest` 与 `frontend-ci.yml` 强制门禁校验与 `frontend/src/types/api.gen.ts` 一致。
 
 ### 当前未收尾与 Phase 8 入口缺陷
 
 | 事项 | 当前事实 | 归属 | 完成标准 |
 |---|---|---|---|
-| 原生 Windows Redis 服务 | 本机原生 `Redis` 服务可能仍为 `Running / Automatic`；Docker Redis 已映射 `16379` 且 local 默认连 Docker | 本地环境收尾（需管理员终端） | 按 `docs/ops/2026-12-16-redis-windows-service.md` 停用并改为 `Manual`，回填输出 |
+| 原生 Windows Redis 服务 | 本机核验已无原生 `Redis` 服务；Docker 开发 Redis 映射 `16379` | 本地环境核销 | 核对目标部署机并补录 `docs/ops/2026-12-16-redis-windows-service.md` |
 | GameFrame 兼容岛 | ADR 0005 已决定不迁入；真实游戏 WSS 已由 Phase 7 落地 | 条件触发项 | 无浏览器实时视图需求时继续延后；需要时另做 ADR 评审 |
-| 生产 `worker` 参数与时区 | 已实现 `xyzw.worker.cron-zone`、`ScheduledTaskView` 时区/未来 3 次预览、`XYZW_GAME_*` 生产透传；Compose config 与真实页面已验证 | P8-1（上线阻断） | 已实现（2026-12-20），待 G8 全量复跑 |
-| 跨 Worker 同账号并发 | 已实现 Redis 同账号锁、owner 续期/释放 Lua、fail-closed 与等待取消；真实页面 `role_sync` Run 成功 | P8-1（上线阻断） | 单元测试/真实页面已过；双 Worker Testcontainers 待容器环境复跑 |
-| Token 过期与续期 | 已实现 200760/致命关闭条件写回 EXPIRED、幂等审计、`targetTokenId` 原地续期与前端续期入口；Playwright 7/7 与真实页面续期弹窗已验证 | P8-1（上线阻断） | 单元/前端/真实页面已过；PostgreSQL+Redis 集成测试待容器环境复跑 |
-| 17 类未真机验证动作 | 仅 `role_sync` 与 `hang_up_claim` 有真机记录；其余有嵌入式 WS 测试 | P8-2（G8 阻断） | 按 `docs/09` §3 四批完成低额度真机验证与字段核对 |
-| 可观测与保留治理 | 当前无 Prometheus registry、Webhook、自动清理或 Dashboard 异常汇总 | P8-3（G8 阻断） | 完成指标、告警、清理、工作台提醒并留证据 |
-| `ModulePlaceholderPage.tsx` | 前端遗留文件无实际路由引用 | P8-3（低风险清理） | 确认无引用后删除，不改变路由 |
-| KeyRing、Token 探活、管理端用户列表 | 当前单主密钥；探活按 `docs/08 §5.3` 可选未实施；管理员仅支持 UUID 踢人 | P8-4 / P2 | 按 `docs/09` §5、§4.4 决定实施或明确顺延 |
+| 生产 `worker`/`api` 参数与时区 | `compose.yaml` 的 `api` 与 `worker` 均已透传 `XYZW_WORKER_CRON_ZONE`，`worker` 透传 `XYZW_GAME_*`；Compose CI 已接入 | P8-1（已完成） | 已通过全量单测、Compose config 与 CI 门禁 |
+| 跨 Worker 同账号并发 | 已实现 `RedisAccountLockService` + Lua 续期/释放 + fail-closed；Testcontainers PG/Redis 全量集成测试已复跑通过 | P8-1（已完成） | 生产双 Worker 灰度前保持 `XYZW_WORKER_REPLICAS=1` |
+| Token 过期与续期 | 已实现 `200760` / `_sys/fatal` / 致命关闭写回 EXPIRED、`targetTokenId` 原地续期保留 UUID/分组/计划与前端入口；Testcontainers 集成测试全绿 | P8-1（已完成） | 上线前完成 1 次真实微信扫码原地续期实测 |
+| 剩余真机动作验证 | `role_sync`、`hang_up_claim`、`daily_routine`(B1 只读) 及 12-24 若干免费动作已测；B2～B4 战斗/消耗动作及盐场开放时段仍待实测 | P8-2（G8 阻断） | 使用授权测试号按 `docs/09` §3 逐批真机验证并零泄露扫描为 0 |
+| 可观测、Webhook 与保留治理 | 已落地 Prometheus 6 指标、Webhook 前后端（含 `SettingsPage` CRUD 卡片与批量 Run 兼容）、Dashboard 聚合（兼容 `task_id IS NULL`）、保留清理 + `V13__retention_indexes.sql`；`ModulePlaceholderPage.tsx` 已删除 | P8-3（已完成） | 全量 Testcontainers 与 Playwright 三轮复跑通过 |
+| 旧计划脱敏快照预演 | `scripts/migration/lib/schedules.mjs` 7/7 模拟通过，尚未跑真实老用户脱敏快照 | 存量迁移（P1-3） | 2～3 份脱敏快照交互预览（先 `N`）与 `startPaused: true` 对账通过 |
+| KeyRing、Token 探活、管理端用户列表 | 单主密钥；探活可选未实施；管理端仅 UUID 踢人 | P8-4 / P2（可顺延） | 在 `G8-VERIFICATION.md` 边界表明确顺延排期与负责人 |
 
 ## 2. 下一步总览与顺序
 
@@ -254,7 +254,7 @@ cd ..
 | P8-1.3 跨 Worker 同账号锁 | 2026-12-20 | 新增 `RedisAccountLockService`、`account_lock_renew/release.lua`、锁配置与启动 TTL 校验；同账号多目标按 UUID 排序、TTL/看门狗、超时/取消/锁丢失语义、Fail-closed | 真实页面首次 `role_sync` 暴露“try-with-resources 关闭后误检锁”问题，已修复并重跑；Redis 锁续期失败仅停止后续命令不改写 UNKNOWN 语义 | `RedisAccountLockServiceTest` 3/3；真实页面 `role_sync` Run `SUCCEEDED` 且日志 5/5、SSE 正常；双 Worker 串行化 Testcontainers 用例已加入，待容器环境实跑 |
 | P8-1.4 Token 过期写回与扫码续期 | 2026-12-20 | 新增 `TokenExpiryService`、`TOKEN_EXPIRED`/`TOKEN_CREDENTIAL_ROTATED` 审计、200760/致命关闭/非致命断连分流、`GameSession.onFatalClose`；`targetTokenId` 原地续期保留分组/计划/角色；前端过期行续期按钮与单选角色弹窗 | 真实页面续期弹窗验证时发现单选行不会自动选中，补充“仅 1 个角色自动预选”，多角色强制单选；Playwright 7/7 通过；未执行真实微信扫码轮换（需人工扫码） | 后端 `TokenExpiryServiceTest`/`TokenVaultRenewalTest` 6/6；前端四件套与 Playwright 7/7；ego lite 实际页面打开续期弹窗并加载真实二维码；PostgreSQL/Redis 与致命关闭集成用例待容器环境复跑 |
 | P8-2 B1 只读日常基线 | 2026-12-20 | 修正官方配置拉取为 `remote/config` 清单 + Cocos 资源两段式（固定域名/前缀、uuid 解码、import 版本校验、pack 兼容、流式抽取 4 个字段）；在 ego lite 真实页面触发 `daily_routine` 全关计划 | 首次真实 Run 暴露旧 `/data/{version}/config.json` 路径 404；修复后真实 CDN 抓取与页面 Run 均通过 | `OfficialConfigCacheTest` 6/6；真实 CDN 抓取 `tasks=10/dailyRewards=5/weeklyRewards=5/hangUpMs=5000`；ego lite Run `cd1f2967-a1b0-4b44-bf40-48a44f107bc9` 步骤与 Run `SUCCEEDED`，无写命令，Token ACTIVE，零泄露扫描 0/0 |
-| P8-2 B2～B4 其余动作真机验证 |  | 待实施（会写真实游戏数据，需用户明确同意后按 `docs/09` §3 逐批执行） |  |  |
-| P8-3 可观测/告警/保留/控制台 |  | 待实施（见 `docs/09` §4） |  |  |
-| P8-4 发布加固与灰度衔接 |  | 待实施（见 `docs/09` §5） |  |  |
-| G8 验收 |  | P8-1 已完成本地定向/页面验证；P8-2 B1 只读基线已真机通过；B2～B4、P8-3、P8-4 未完成，G8 尚未生成 |  |  |
+| P8-2 B2～B4 其余动作真机验证 |  | 待实施（会写真实游戏数据，需用户明确同意后按 `docs/09` §3 逐批执行，见 `docs/migration/PR-AND-UAT-CHECKLIST-2026-12-25.md`） |  |  |
+| P8-3 可观测/告警/保留/控制台（含三线合流） | 2026-12-25 | 基于 `origin/main` 合流产线 C（47 预设、批量日常、主线/游戏功能/盐场、581 题库、`schedules.mjs`）；V10 批量迁移改名 `V12__batch_runs.sql` 并新增 `V13__retention_indexes.sql`；修复 `DashboardMapper` 与 `NotificationEventService` 对 `task_id IS NULL` 的数据断层；在 `SettingsPage` 补齐 Webhook 端点 CRUD UI 与 E2E；`ModulePlaceholderPage.tsx` 已删除 | 合流时发现 `BatchTemplates.tsx` 将 React Query 上下文误传 `listTemplates(includeDeleted)`，及小号单套阵容回退未限定 `targetTeamId==1`，均已修正 | 后端 Testcontainers 全量 **330/330**、前端单测 **61/61**、Playwright 三轮 **39/39**、迁移工具 **7/7**（详情见 `docs/migration/EXECUTION-LOG-2026-12-25.md`） |
+| P8-4 CI 契约/编排门禁 | 2026-12-25 | 导出唯一 `docs/api/openapi-v1.json`（43 paths/77 schemas）与 `api.gen.ts`；新增 `OpenApiSnapshotIntegrationTest`、`frontend-ci.yml` 漂移校验、`compose-ci.yml`（校验 `api`/`worker` 双端 `XYZW_WORKER_CRON_ZONE`）；KeyRing / 安全扫描按 P2 保留边界 | 避免触碰主工作区 5432 开发库，采用隔离临时 PG/Redis 容器导出 OpenAPI | `OpenApiSnapshotIntegrationTest` 通过、`pnpm generate:api` 二次生成零 diff、`compose.dev.yaml` 与 `compose.yaml` 校验通过 |
+| G8 验收 |  | P8-1/P8-3/P8-4 CI 代码与全量容器门禁已通过；待完成 P8-2 真机 B2～B4、旧快照迁移预演与 Stage 0 准备后再生成 `docs/api/G8-VERIFICATION.md` |  |  |

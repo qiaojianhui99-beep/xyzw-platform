@@ -26,7 +26,9 @@
 | 4 | T04（产线 B 关键修复） | `851d7b6` | `test(renewal): verify group, schedule and batch-run bindings survive WeChat QR in-place renewal` |
 | 5 | T05（契约与编排） | `5b79ac1` | `chore(contract): export unified OpenAPI v1 (43 paths, 77 schemas), regenerate api.gen.ts and sync compose api cron-zone` |
 | 6 | T06（索引与 CI 门禁） | `db739d8` | `feat(ops,ci): add V13 retention indexes and wire OpenAPI, api.gen.ts and Compose CI gates` |
-| 7 | T07（验证日志） | 本次提交 | `docs(migration): add T01-T07 execution and verification log (2026-12-25)` |
+| 7 | T07（验证日志） | `f2243be` | `docs(migration): add T01-T07 execution and verification log (2026-12-25)` |
+| 8 | T08-1（Webhook 管理 UI） | `60b68eb` | `feat(settings): add Webhook notification endpoint CRUD card with masked target display` |
+| 9 | T08-2/3（真相源文档与隔离 UAT 脚本） | 本次提交 | `docs(migration): sync Phase 8 status matrices and add isolated UAT/PR checklist` |
 
 ---
 
@@ -67,17 +69,19 @@
 
 ---
 
-## 3. T07 全量实跑验证结果（基于 commit `db739d8`）
+## 3. 全量实跑验证结果（含 T08 复跑）
 
 | 套件 | 实际执行命令 | 真实结果 | 数量 |
 |---|---|---|---|
-| 后端全量（Testcontainers PG17 + Redis 8.2） | `cd backend && .\mvnw.cmd clean verify -B -ntp` | **PASS**（`BUILD SUCCESS`，耗时 `02:37`） | **330 / 330**（`game-protocol` 7 + `app` 323；0 fail，0 error，0 skip） |
+| 后端全量（Testcontainers PG17 + Redis 8.2） | `cd backend && .\mvnw.cmd clean verify -B -ntp`（T08 未改后端源码） | **PASS**（`BUILD SUCCESS`，耗时 `02:37`） | **330 / 330**（`game-protocol` 7 + `app` 323；0 fail，0 error，0 skip） |
+| OpenAPI → `api.gen.ts` 零漂移校验 | `cd frontend && pnpm generate:api && git diff --exit-code -- src/types/api.gen.ts` | **PASS** | 0 diff |
 | 前端代码检查 | `cd frontend && pnpm lint` | **PASS** | 0 errors |
 | 前端类型检查 | `cd frontend && pnpm typecheck` | **PASS** | 0 errors |
-| 前端单元测试 | `cd frontend && pnpm test` | **PASS**（13 files） | **58 / 58** |
-| 前端生产构建 | `cd frontend && pnpm build` | **PASS**（Vite 8.4.3，`742ms`） | 构建成功 |
-| 前端 Playwright E2E（三轮稳定复跑） | `cd frontend && pnpm exec playwright test --repeat-each=3` | **PASS**（Chromium，耗时 `3.5m`） | **36 / 36**（12 用例 × 3 轮；含批量页 5 用例、微信扫码续期、模板表单与 SSE 日志、双页签刷新） |
-| 旧计划迁移工具 | `cd scripts\migration && node --test` | **PASS**（`217.7ms`） | **7 / 7** |
+| 前端单元测试 | `cd frontend && pnpm test` | **PASS**（14 files） | **61 / 61** |
+| 前端生产构建 | `cd frontend && pnpm build` | **PASS**（Vite 8.4.3，`500ms`） | 构建成功 |
+| 前端 Playwright E2E（三轮稳定复跑） | `cd frontend && pnpm exec playwright test --repeat-each=3` | **PASS**（Chromium，耗时 `3.7m`） | **39 / 39**（13 用例 × 3 轮；含 Webhook CRUD 脱敏不回显、批量页 5 用例、微信扫码续期、模板表单与 SSE 日志、双页签刷新） |
+| 旧计划迁移工具 | `cd scripts\migration && node --test` | **PASS**（`194.2ms`） | **7 / 7** |
+| 隔离联调脚本语法校验 | `scripts/ops/start-isolated-uat.ps1` PowerShell AST 解析 | **PASS** | 0 errors |
 | 开发编排校验 | `docker compose -f compose.dev.yaml config --quiet` | **PASS** | exit 0 |
 | 生产编排校验（占位 env） | `docker compose -f compose.yaml --env-file <tmp-placeholder.env> config --quiet` | **PASS**（`XYZW_WORKER_CRON_ZONE` 在 `api` 与 `worker` 均出现，共 2 处） | exit 0 |
 
@@ -85,10 +89,10 @@
 
 ## 4. 仍未解决的问题、假设与回滚方法
 
-### 已知未解决项（后续阶段范围，本轮未做）
-1. **Webhook 前端管理界面缺失（P1-2）**：后端 `/api/v1/notification-endpoints` 与前端 `src/api/notifications.ts` 已在合流分支就位，但 `SettingsPage.tsx` 尚未接入通知端点 CRUD 卡片（计划在 T08/下一阶段补齐）。
-2. **真机全动作验证与旧计划真实快照预演未执行（P0-4 / P1-3）**：本轮按硬约束未执行真机验证（含 B2/B3/B4 消耗型操作及盐场开放时段实测）与真实老用户快照迁移预演；`G8-VERIFICATION.md` 尚未生成。
-3. **本机开发库 `xyzw-v2-postgres`（5432）版本差异提醒**：主工作区开发库此前曾应用产线 C 的旧版 `V10__batch_runs.sql`；后续切换到 `migrate/integration-20261225` 并在本地启动 `local` 后端前，必须先备份本地开发库再使用全新/重建的开发库卷（切勿手工篡改生产或共享库 `flyway_schema_history`）。
+### 已知未解决项（外部依赖 / 待审批范围）
+1. **真机全动作验证与旧计划真实快照预演未执行（P0-4 / P1-3）**：本轮按硬约束未执行真机验证（B2–B4 战斗/消耗动作及盐场开放时段实测）与真实老用户快照迁移预演；操作手册见 `docs/migration/PR-AND-UAT-CHECKLIST-2026-12-25.md`，`G8-VERIFICATION.md` 尚未生成。
+2. **分支推送、PR 合并与主工作区收口待审批**：需你明确批准后再执行 `git push` / `gh pr create`、归档根目录 zip 与备份重建 5432 主开发库卷。
+3. **根目录 `旧版页面保留清单.md` 待人工勾选签收**：13 个复选框仍需产品/你本人正式签收退出与延后边界。
 4. **Ant Design 6 弃用控制台警告（非阻断）**：E2E 过程中可见 Ant Design 6 针对旧属性（如 `Space.direction`、`Statistic.valueStyle`、`Alert.message`、`Drawer.width`）的浏览器告警，不影响功能与构建，可在后续 UI 清理中统一替换。
 5. **Artifact 链接离线说明**：当前会话使用网关凭证，无法直接读取 `art_01MANFN0B559Q4J4ZT2T6GHWZ3` / `art_01MANG60K9V3NE0871B7P6WCA9`，本轮以仓库内 `docs/migration/BLOCKERS-AND-RISKS-2026-12-25.md`、`docs/07`、`docs/09`、`docs/12`、`docs/ops/LIVE-GAME-DEBUG-GUIDE.md`、`docs/migration/README.md` 与任务指令为唯一实施依据。
 

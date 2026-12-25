@@ -3,16 +3,16 @@
 | 项目 | 内容 |
 |---|---|
 | 文档性质 | Phase 8 实施计划、目标契约、测试矩阵与 G8 验收标准 |
-| 文档版本 | v1.2（P8-1 已实现，P8-2 B1 只读基线通过，待 G8） |
-| 编写日期 | 2026-12-19 |
-| 编写基线 | `97e7421`（`docs/api/G7-VERIFICATION.md` 记录的 G7 通过基线） |
+| 文档版本 | v1.3（P8-1 / P8-3 / P8-4 CI 已合流落地并通过全量容器门禁；P8-2 B2～B4 与 Stage 0～3 待实跑） |
+| 编写日期 | 2026-12-19（2026-12-25 刷新真实状态） |
+| 编写基线 | `migrate/integration-20261225`（基于 `origin/main` `d55dc7c` 合流产线 C 与 T01–T08 修复） |
 | 主要读者 | 后端开发、前端开发、AI 协作会话、测试与真机联调者、运维与发布负责人、项目维护者 |
 | 硬性红线索引 | 第 1.1 节 |
 | G8 门禁目标 | 第 6 节；验收记录必须在实跑后生成于 `docs/api/G8-VERIFICATION.md` |
-| 前置依赖 | `docs/07-NEXT-STEPS.md`、`docs/08-PHASE7-GAME-EXECUTOR-PLAN.md`、`docs/api/G7-VERIFICATION.md`、`docs/ops/LIVE-GAME-DEBUG-GUIDE.md`、`docs/ops/DEPLOYMENT-AND-BACKUP.md`、`docs/ops/CANARY-AND-ROLLBACK.md` |
-| 当前状态 | **Phase 8 部分实施：P8-1.1～P8-1.4 已实现并完成本地定向/真实页面验证；P8-2 B1 只读日常基线已真机通过，B2～B4 待实施；P8-3～P8-4 待实施；G8 尚未通过。** |
+| 前置依赖 | `docs/07-NEXT-STEPS.md`、`docs/08-PHASE7-GAME-EXECUTOR-PLAN.md`、`docs/api/G7-VERIFICATION.md`、`docs/ops/LIVE-GAME-DEBUG-GUIDE.md`、`docs/ops/DEPLOYMENT-AND-BACKUP.md`、`docs/ops/CANARY-AND-ROLLBACK.md`、`docs/migration/EXECUTION-LOG-2026-12-25.md` |
+| 当前状态 | **Phase 8 工程门禁已就绪，真机与灰度待实跑：P8-1.1～P8-1.4、P8-3（指标/Webhook 前后端/保留清理+V13 索引/Dashboard 聚合与批量兼容）及 P8-4 CI 契约与 Compose 门禁均已实现并完成 Testcontainers 全量回归；P8-2 B2～B4 真机验证、老用户脱敏快照预演与 Stage 0～3 灰度尚未执行；G8 尚未通过。** |
 
-> **状态边界：** 代码基线为 `97e7421`（Phase 0～7 / G0～G7 已完成）；2026-12-20 已落盘 P8-1.1～P8-1.4 实现，并完成 P8-2 B1 只读日常基线真机验证；G8 全量门禁尚未通过，P8-2 B2～B4、P8-3 与 P8-4 仍为待实施。后端 Testcontainers 集成测试因当前环境无 Docker 尚未复跑；`docs/api/G8-VERIFICATION.md` 不得提前创建或标为通过。
+> **状态边界（2026-12-25）：** 详见 `docs/migration/EXECUTION-LOG-2026-12-25.md` 与 `docs/migration/PR-AND-UAT-CHECKLIST-2026-12-25.md`。P8-1、P8-3 与 P8-4 的自动化与 Testcontainers 容器集成测试已全绿；P8-2 真机 B2～B4、老用户快照预演、P2 顺延项（KeyRing 轮换、安全扫描、Token 探活、管理端用户检索）与 Stage 0～3 放量仍未执行；`docs/api/G8-VERIFICATION.md` 不得提前创建或标为通过。
 
 ---
 
