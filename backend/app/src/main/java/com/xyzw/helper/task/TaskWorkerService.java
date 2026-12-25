@@ -17,6 +17,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Instant;
@@ -59,6 +60,7 @@ public class TaskWorkerService {
     private final RedisAccountLockService accountLockService;
     private final XyzwMetrics metrics;
     private final NotificationEventService notificationEventService;
+    private final TransactionTemplate transactionTemplate;
 
     public TaskWorkerService(ScheduledTaskRunMapper runMapper, ScheduledTaskMapper taskMapper,
                              TaskTemplateMapper templateMapper, ScheduledTaskTargetMapper targetMapper,
@@ -66,7 +68,8 @@ public class TaskWorkerService {
                              StepExecutor stepExecutor, ObjectMapper objectMapper,
                              TaskWorkerProperties properties, GameSessionManager gameSessionManager,
                              RedisAccountLockService accountLockService, XyzwMetrics metrics,
-                             NotificationEventService notificationEventService) {
+                             NotificationEventService notificationEventService,
+                             TransactionTemplate transactionTemplate) {
         this.runMapper = runMapper;
         this.taskMapper = taskMapper;
         this.templateMapper = templateMapper;
@@ -80,6 +83,7 @@ public class TaskWorkerService {
         this.accountLockService = accountLockService;
         this.metrics = metrics;
         this.notificationEventService = notificationEventService;
+        this.transactionTemplate = transactionTemplate;
     }
 
     /** 事务内领取下一条到期的 PENDING Run：SELECT ... FOR UPDATE SKIP LOCKED + PENDING → RUNNING。 */
@@ -99,7 +103,9 @@ public class TaskWorkerService {
 
     /** 领取并执行一条 Run，返回是否领取到任务（供轮询循环调用）。 */
     public boolean runOnce(String workerId) {
-        ScheduledTaskRunEntity run = claimNext(workerId);
+        // claimNext 是自调用，@Transactional 代理不生效；必须用 TransactionTemplate 包住
+        // FOR UPDATE SKIP LOCKED 与条件 UPDATE，否则两个 Worker 会领到同一条候选而其中一个空手返回。
+        ScheduledTaskRunEntity run = transactionTemplate.execute(status -> claimNext(workerId));
         if (run == null) {
             return false;
         }
